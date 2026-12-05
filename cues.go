@@ -36,8 +36,8 @@ func cuePCM(notes ...cueNote) []byte {
 
 var (
 	wakeCue  = cuePCM(cueNote{554, 554, 86, .13}, cueNote{740, 740, 126, .12})
-	thinkCue = cuePCM(cueNote{784, 784, 56, .09})
-	idleCue  = cuePCM(cueNote{440, 330, 160, .12})
+	thinkCue = cuePCM(cueNote{784, 784, 96, .30})
+	idleCue  = cuePCM(cueNote{659, 659, 100, .29}, cueNote{494, 494, 145, .27})
 )
 
 func playCue(root context.Context, name string, pcm []byte) <-chan struct{} {
