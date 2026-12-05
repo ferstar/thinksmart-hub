@@ -1,0 +1,17 @@
+[Unit]
+Description=Dim voice assistant
+Wants=dim-voice-aec.service
+After=dim-voice-aec.service
+PartOf=dim-voice-aec.service
+
+[Service]
+WorkingDirectory=%h
+ExecStart=/usr/local/bin/dim-voice-go
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=12
+StandardOutput=append:/tmp/dim-voice-go.log
+StandardError=inherit
+
+[Install]
+WantedBy=default.target

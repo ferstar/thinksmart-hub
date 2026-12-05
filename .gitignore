@@ -1,0 +1,3 @@
+/dim-voice-go
+*.test
+__pycache__/

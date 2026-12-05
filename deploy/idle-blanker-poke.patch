@@ -1,0 +1,5 @@
+--- idle-blanker.py
++++ idle-blanker.py
+@@ -231 +231 @@
+-                if blanked and (time.monotonic() - blank_now_at >= 5.0):
++                if blanked and (hint.get("poke") is True or time.monotonic() - blank_now_at >= 5.0):

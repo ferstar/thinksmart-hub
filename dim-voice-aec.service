@@ -1,0 +1,12 @@
+[Unit]
+Description=ThinkSmart Dim WebRTC echo cancellation
+After=pipewire-pulse.service thinksmart-mic.service
+Wants=pipewire-pulse.service thinksmart-mic.service
+
+[Service]
+Type=notify
+NotifyAccess=all
+ExecStart=%h/.local/libexec/dim-audio.py
+TimeoutStartSec=90
+Restart=on-failure
+RestartSec=2
