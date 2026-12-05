@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "nowledge-mem": {
+      "type": "http",
+      "url": "http://192.0.2.20:14242/mcp",
+      "headers": {
+        "Authorization": "Bearer ${NMEM_API_KEY}",
+        "X-NMEM-API-Key": "${NMEM_API_KEY}"
+      }
+    }
+  }
+}

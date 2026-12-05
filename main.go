@@ -73,24 +73,17 @@ func NewACP(ctx context.Context) (*ACP, error) {
 		}
 		close(a.lines)
 	}()
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	if _, err := a.call(ctx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}}, nil); err != nil {
-		a.Close()
-		return nil, err
-	}
-	res, err := a.call(ctx, "session/new", map[string]any{"cwd": voiceWorkspace, "mcpServers": []any{}}, nil)
+	initCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	_, err = a.call(initCtx, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}}, nil)
+	cancel()
 	if err != nil {
 		a.Close()
 		return nil, err
 	}
-	sid, _ := res["sessionId"].(string)
-	if sid == "" {
+	if err := a.openVoiceSession(ctx); err != nil {
 		a.Close()
-		return nil, errors.New("missing ACP sessionId")
+		return nil, err
 	}
-	a.sessionID = sid
-	fmt.Printf("[dim] ACP session ready: %s\n", sid)
 	return a, nil
 }
 
@@ -234,7 +227,7 @@ func (a *ACP) AskStreaming(ctx context.Context, text string, sentences chan<- st
 	hasSpoken := false
 	_, err := a.call(ctx, "session/prompt", map[string]any{
 		"sessionId": a.sessionID,
-		"prompt":    []map[string]any{{"type": "text", "text": text}},
+		"prompt":    []map[string]any{{"type": "text", "text": datedVoicePrompt(time.Now(), text)}},
 	}, func(chunk string) {
 		if chunk == "__TOOL_CALL__" {
 			if !toolNotified && !hasSpoken {

@@ -12,3 +12,11 @@
 - 设置亮度为 40% 用 `/usr/local/bin/dim-voice-go screen brightness 40`，恢复自动用 `/usr/local/bin/dim-voice-go screen brightness auto`。用 `/usr/local/bin/dim-voice-go screen status` 查用户设定；硬件原始值范围与百分比不同。
 - 查看扬声器音量用 `wpctl get-volume @DEFAULT_AUDIO_SINK@`。设为 35% 用 `wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 35%`，静音和解除分别用 `wpctl set-mute @DEFAULT_AUDIO_SINK@ 1` 和 `wpctl set-mute @DEFAULT_AUDIO_SINK@ 0`，随后再查音量。
 - 运行时间与负载用 `uptime`，内存用 `free -h`，系统盘用 `df -h /`，语音服务用 `systemctl --user is-active dim-voice-go dim-app-server`。
+
+## 记忆
+
+会话开始、恢复或回答关于用户偏好和往事的问题时，先读取当前工作区的 `MEMORY.md`。区分本轮对话、用户确认的长期事实和临时安排。使用当轮消息附带的 ThinkSmart 本机日期、星期和时间理解“今天”等用语。
+
+用户明确要求记住，或说明长期适用的偏好或事实时，读回现有文件，按日期写入一条简短事实；更正时替换旧条目，要求忘记时删除对应条目。写后核实再确认。普通闲聊、一次性测试和推测留在会话中。密码、令牌、验证码、私钥和其他凭据不得写入本地或共享记忆。
+
+有可用的 Nowledge Mem 工具时，可按需搜索跨设备记忆；只在用户要求跨设备保存时同步已确认的非敏感事实。共享服务离线或缺少权限时，继续使用本地 `MEMORY.md`，如实说明同步结果。
