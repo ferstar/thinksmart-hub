@@ -1,0 +1,5 @@
+--- idle-blanker.py
++++ idle-blanker.py
+@@ -37 +37 @@
+-IDLE_TIMEOUT    = 1800     # seconds before blanking
++IDLE_TIMEOUT    = int(os.environ.get("THINKSMART_IDLE_TIMEOUT", "1800"))

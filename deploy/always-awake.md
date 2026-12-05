@@ -1,0 +1,7 @@
+# ThinkSmart 常开配置
+
+设备端以 systemd 的五个休眠目标掩码和 `always-awake-sleep.conf` 禁止 suspend、hibernate、hybrid-sleep 和 suspend-then-hibernate。`always-awake-logind.conf` 位于 `/etc/systemd/logind.conf.d/`，忽略空闲与睡眠键。`thinksmart-cpu-performance.service` 随系统启动，使 CPU 使用 performance 调速策略。
+
+用户桌面的 `org.gnome.settings-daemon.plugins.power` 已将 `sleep-inactive-{ac,battery}-type`、`lid-close-{ac,battery}-action` 和 `power-button-action` 设置为 `nothing`，两个空闲超时为 0；`idle-dim`、`ambient-enabled` 和 `power-saver-profile-on-low-battery` 均为 false。`sm.puri.phosh enable-suspend` 为 false，`org.gnome.desktop.session idle-delay` 为 0。当前 NetworkManager 无线连接的 `802-11-wireless.powersave` 为 2（禁用）。
+
+`idle-blanker-timeout.patch` 使设备的 `/usr/local/bin/idle-blanker.py` 支持 `THINKSMART_IDLE_TIMEOUT`。用户单元 `idle-blanker.service` 通过 `always-awake-blanker.conf` 将默认超时设为 0，继续处理主动熄屏、亮屏和亮度指令。配置文件安装后通过 `systemctl --user daemon-reload` 和重启单元加载。

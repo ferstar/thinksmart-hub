@@ -1,0 +1,11 @@
+[Unit]
+Description=Use the performance governor on ThinkSmart CPU policies
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -ec 'for policy in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo performance > "$policy"; done'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
