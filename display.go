@@ -30,11 +30,13 @@ type voicePanel struct {
 	controls sync.Mutex
 	settings settingsPanel
 	album    photoAlbum
+	music    musicPanel
 }
 
 var panel = voicePanel{
 	state: panelState{phase: "starting", volume: -1, brightness: -1},
 	album: photoAlbum{actions: make(chan string, 4)},
+	music: musicPanel{commands: make(chan string, 4)},
 }
 
 func (p *voicePanel) change(fn func(*panelState)) {
@@ -169,11 +171,16 @@ func (p *voicePanel) view(c *ui.Context) {
 	pad := max(float32(22), min(w*.045, 60))
 	clockSize := max(float32(50), min(h*.14, 112))
 	contentHeight := max(160, h-2*pad-164)
+	p.music.Lock()
+	music, art, musicNotice := p.music.status, p.music.art, p.music.notice
+	p.music.Unlock()
 	p.album.Lock()
 	slide := p.album.slide
 	fullscreen := p.album.fullscreen
 	p.album.Unlock()
-	if fullscreen != nil {
+	if music.active() && fullscreen != nil {
+		p.album.showPhoto(nil, p.invalidate)
+	} else if fullscreen != nil {
 		ui.Image(c.Key("album-fullscreen"), fullscreen).Width(w).Height(h).
 			Fit(ui.Contain).Background(ui.Hex("#000000")).
 			OnClick(func() { p.album.showPhoto(nil, p.invalidate) })
@@ -224,7 +231,9 @@ func (p *voicePanel) view(c *ui.Context) {
 					}
 				})
 			})
-			if slide.bitmap != nil {
+			if music.active() {
+				p.music.view(c, music, art, musicNotice, (w-2*pad)*.49, contentHeight)
+			} else if slide.bitmap != nil {
 				photoWidth, photoHeight := ui.ImageSize(slide.bitmap)
 				available := w - 2*pad
 				frameWidth := min(available*.56, (contentHeight-66)*photoWidth/photoHeight)
@@ -294,6 +303,7 @@ func runDisplay(ctx context.Context, stop context.CancelFunc) {
 		panel.Unlock()
 		go func() { defer close(done); runVoice(ctx); mygo.App.Quit() }()
 		go panel.album.run(ctx, win.Invalidate)
+		go panel.music.run(ctx, win.Invalidate)
 		go func() {
 			var lastMinute int64 = -1
 			ticker := time.NewTicker(5 * time.Second)
