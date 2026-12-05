@@ -118,6 +118,9 @@ func updateScreen(action, value string) error {
 	if action == "release" {
 		return nil
 	}
+	if socket, err := os.Stat(filepath.Join(filepath.Dir(path), "dim-display")); err == nil && socket.Mode()&os.ModeSocket != 0 {
+		return nil
+	}
 	mode := "0"
 	if action == "off" {
 		mode = "3"

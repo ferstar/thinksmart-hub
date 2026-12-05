@@ -1,0 +1,21 @@
+[Unit]
+Description=ThinkSmart voice display compositor
+After=systemd-user-sessions.service getty@tty1.service
+Conflicts=getty@tty1.service
+
+[Service]
+User=ubuntu
+PAMName=thinksmart-kiosk
+TTYPath=/dev/tty1
+StandardInput=tty-fail
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+UtmpIdentifier=tty1
+Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user
+ExecStart=/usr/bin/weston --backend=drm-backend.so --renderer=pixman --socket=dim-display --config=/etc/dim-weston.ini
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target

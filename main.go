@@ -316,6 +316,16 @@ func main() {
 		return
 	}
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+	root, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if os.Getenv("DIM_DISPLAY") == "1" {
+		runDisplay(root, stop)
+		return
+	}
+	runVoice(root)
+}
+
+func runVoice(root context.Context) {
 	asrCfg := sherpa.OfflineRecognizerConfig{
 		FeatConfig: sherpa.FeatureConfig{SampleRate: sampleRate, FeatureDim: 80},
 		ModelConfig: sherpa.OfflineModelConfig{
@@ -336,8 +346,6 @@ func main() {
 	}
 	defer sherpa.DeleteOfflineRecognizer(recognizer)
 
-	root, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	acp, err := NewACP(root)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ACP init failed: %v\n", err)
@@ -380,6 +388,7 @@ func runTurn(ctx context.Context, turn *voiceTurn, recognizer *sherpa.OfflineRec
 	if ctx.Err() != nil || len([]rune(strings.Trim(cleanForTTS(text), "。，！？、. ,!?\t\n"))) < 2 {
 		return
 	}
+	panel.transcript(ctx, text)
 	if *client != nil {
 		select {
 		case <-(*client).exited:

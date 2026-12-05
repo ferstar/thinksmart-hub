@@ -7,8 +7,10 @@ PartOf=dim-voice-aec.service
 [Service]
 WorkingDirectory=%h
 EnvironmentFile=%h/.config/dim/env
+Environment=DIM_DISPLAY=1 WAYLAND_DISPLAY=dim-display GDK_BACKEND=wayland MYGO_GPU=0
+ExecStartPre=/usr/bin/timeout 30 /bin/sh -c 'until test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; do sleep 0.5; done'
 ExecStart=/usr/local/bin/dim-voice-go
-Restart=on-failure
+Restart=always
 RestartSec=2
 TimeoutStopSec=12
 StandardOutput=append:/tmp/dim-voice-go.log

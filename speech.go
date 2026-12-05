@@ -32,6 +32,7 @@ func loadVoice() *sherpa.OfflineTts {
 }
 
 type clauseAudio struct {
+	text         string
 	containsWake bool
 	pcm          *sherpa.GeneratedAudio
 	file         string
@@ -59,6 +60,7 @@ func speak(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts, sentenc
 				first = false
 			}
 			var chunk clauseAudio
+			chunk.text = text
 			for _, line := range strings.Split(string(keywords), "\n") {
 				_, label, ok := strings.Cut(line, "@")
 				if ok && strings.TrimSpace(label) != "" && strings.Contains(text, strings.TrimSpace(label)) {
@@ -113,6 +115,7 @@ func speak(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts, sentenc
 				first = false
 			}
 			turn.playing.Store(true)
+			panel.speaking(ctx, chunk.text)
 			turn.echoKeyword.Store(chunk.containsWake)
 			if chunk.pcm != nil {
 				var pcm bytes.Buffer

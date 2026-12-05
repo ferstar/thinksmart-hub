@@ -82,6 +82,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 	screenHint("release")
 	defer screenHint("release")
 	log.Print("[state] idle")
+	panel.transition("idle")
 	for {
 		var input []byte
 		select {
@@ -97,6 +98,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 				until = time.Now().Add(6 * time.Second)
 				vad.Reset()
 				log.Print("[state] followup")
+				panel.transition("followup")
 				cleanUntil = time.Now().Add(220 * time.Millisecond)
 			}
 			continue
@@ -130,6 +132,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 				listening = true
 				until = time.Now().Add(7 * time.Second)
 				log.Print("[state] awake")
+				panel.transition("listening")
 				screenHint("hold")
 				cueDone = playCue(root, "wake", wakeCue)
 				continue
@@ -170,6 +173,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			listening = false
 			wake.reset()
 			log.Print("[state] endpoint")
+			panel.transition("thinking")
 			cueDone = playCue(root, "thinking", thinkCue)
 			go runTurn(ctx, turn, recognizer, client, segment.Samples, tts)
 			continue
@@ -179,6 +183,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			vad.Reset()
 			wake.reset()
 			log.Print("[state] idle")
+			panel.transition("idle")
 			cueDone = playCue(root, "idle", idleCue)
 			screenHint("release")
 		}
