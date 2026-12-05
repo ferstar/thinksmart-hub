@@ -57,7 +57,7 @@ func (s *settingsPanel) view(c *ui.Context, p *voicePanel, panel panelState) {
 	w, _ := c.Size()
 	ui.Column(c).Fill().Padding(max(float32(22), min(w*.045, 60))).Gap(10).Background(ui.Hex("#10241f")).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-			if touch(c, "settings-back", "返回", 96) {
+			if touch(c, "settings-back", "返回", 108, "back") {
 				if s.target.ssid != "" {
 					s.target, s.password = wifiNetwork{}, ""
 				} else {
@@ -72,7 +72,7 @@ func (s *settingsPanel) view(c *ui.Context, p *voicePanel, panel panelState) {
 				if tab.id == s.tab {
 					title = "● " + title
 				}
-				if touch(c, "settings-"+tab.id, title, 116) {
+				if touch(c, "settings-"+tab.id, title, 142, tab.id) {
 					if tab.id != s.tab {
 						s.run(p, "", nil)
 					}
@@ -123,12 +123,12 @@ func (s *settingsPanel) pages(c *ui.Context, p *voicePanel, count int) (int, int
 		}
 		ui.Spacer(c)
 		if last > 0 {
-			if touch(c, "settings-prev", "上一页", 110) && s.page > 0 {
+			if touch(c, "settings-prev", "上一页", 124, "left") && s.page > 0 {
 				s.page--
 				p.invalidate()
 			}
 			label(c, fmt.Sprintf("%d / %d", s.page+1, last+1), 18, mutedInk)
-			if touch(c, "settings-next", "下一页", 110) && s.page < last {
+			if touch(c, "settings-next", "下一页", 124, "right") && s.page < last {
 				s.page++
 				p.invalidate()
 			}
@@ -154,7 +154,7 @@ func (s *settingsPanel) wifiView(c *ui.Context, p *voicePanel) {
 	}
 	device := s.status.wifiDevice
 	settingsRow(c, summary, "IP  "+ip, func() {
-		if touch(c, "wifi-scan", "扫描", 96) && s.result == nil {
+		if touch(c, "wifi-scan", "扫描", 110, "scan") && s.result == nil {
 			s.page = 0
 			s.run(p, "扫描 Wi-Fi", func(ctx context.Context) error {
 				if device == "" {
@@ -180,7 +180,7 @@ func (s *settingsPanel) wifiView(c *ui.Context, p *voicePanel) {
 		settingsRow(c, network.ssid, strings.Join(details, "  ·  "), func() {
 			if network.active {
 				label(c, "已连接", 19, mint)
-			} else if touch(c, "wifi-"+network.ssid, "连接", 96) && s.result == nil {
+			} else if touch(c, "wifi-"+network.ssid, "连接", 110, "connect") && s.result == nil {
 				switch {
 				case network.profile != "" || network.security == "" || network.security == "--":
 					s.joinWiFi(p, network, "")
@@ -213,11 +213,11 @@ func (s *settingsPanel) passwordView(c *ui.Context, p *voicePanel) {
 			text = strings.Repeat("•", len(s.password))
 		}
 		label(c, text, 23, mint).Grow(1).MaxLines(1)
-		if touch(c, "password-delete", "退格", 100) && len(s.password) > 0 {
+		if touch(c, "password-delete", "退格", 110, "delete") && len(s.password) > 0 {
 			s.password = s.password[:len(s.password)-1]
 			p.invalidate()
 		}
-		if touch(c, "password-submit", "连接", 100) && len(s.password) >= 8 {
+		if touch(c, "password-submit", "连接", 110, "connect") && len(s.password) >= 8 {
 			s.joinWiFi(p, s.target, s.password)
 		}
 	})
@@ -260,12 +260,12 @@ func (s *settingsPanel) bluetoothView(c *ui.Context, p *voicePanel) {
 		title = s.status.btErr
 	}
 	settingsRow(c, title, "", func() {
-		if touch(c, "bt-power", button, 96) && s.result == nil {
+		if touch(c, "bt-power", button, 110, "power") && s.result == nil {
 			s.run(p, button+"蓝牙", func(ctx context.Context) error {
 				return bluetoothAction(ctx, "power", power)
 			})
 		}
-		if s.status.btPower && touch(c, "bt-scan", "扫描", 96) && s.result == nil {
+		if s.status.btPower && touch(c, "bt-scan", "扫描", 110, "scan") && s.result == nil {
 			s.page = 0
 			s.run(p, "扫描蓝牙", scanBluetooth)
 		}
@@ -286,7 +286,11 @@ func (s *settingsPanel) bluetoothView(c *ui.Context, p *voicePanel) {
 			name = device.address
 		}
 		settingsRow(c, name, detail+"  ·  "+device.address, func() {
-			if s.status.btPower && touch(c, "bt-"+device.address, button, 96) && s.result == nil {
+			icon := "connect"
+			if device.connected {
+				icon = "disconnect"
+			}
+			if s.status.btPower && touch(c, "bt-"+device.address, button, 110, icon) && s.result == nil {
 				s.run(p, button+"蓝牙设备", func(ctx context.Context) error {
 					return bluetoothAction(ctx, action, device.address)
 				})

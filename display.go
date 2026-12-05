@@ -154,10 +154,6 @@ func label(c *ui.Context, text string, size float32, color ui.Color) ui.Element 
 	return ui.Text(c, text).Font("Noto Sans CJK SC").FontSize(size).TextColor(color)
 }
 
-func touch(c *ui.Context, id, title string, width float32) bool {
-	return ui.Button(c.Key(id), title).Width(width).Height(58).Radius(16).FontSize(22).Background(surface).TextColor(ink).Clicked()
-}
-
 func (p *voicePanel) view(c *ui.Context) {
 	p.Lock()
 	s := p.state
@@ -189,7 +185,7 @@ func (p *voicePanel) view(c *ui.Context) {
 			label(c, "威尔提", 26, ink).Bold()
 			ui.Spacer(c)
 			label(c, states[s.phase], 24, mint)
-			if touch(c, "settings", "设置", 96) {
+			if touch(c, "settings", "设置", 110, "settings") {
 				p.settings.tab = "wifi"
 				p.settings.run(p, "", nil)
 				p.invalidate()
@@ -216,10 +212,10 @@ func (p *voicePanel) view(c *ui.Context) {
 				})
 				ui.Row(c).FillWidth().Gap(12).Children(func() {
 					for _, control := range []struct {
-						action voiceAction
-						title  string
-					}{{manualSpeak, "说话"}, {manualAbort, "打断"}, {manualEnd, "结束"}} {
-						if touch(c, string(control.action), control.title, 106) && s.phase != "starting" {
+						action      voiceAction
+						title, icon string
+					}{{manualSpeak, "说话", "mic"}, {manualAbort, "打断", "pause"}, {manualEnd, "结束", "stop"}} {
+						if touch(c, string(control.action), control.title, 106, control.icon) && s.phase != "starting" {
 							select {
 							case voiceActions <- control.action:
 							default:
@@ -255,7 +251,8 @@ func (p *voicePanel) deviceControls(c *ui.Context, s panelState) {
 		if s.brightness >= 0 {
 			level = fmt.Sprintf("%d%%", s.brightness)
 		}
-		label(c, "亮度 "+level, 20, mutedInk)
+		ui.Icon(c, controlIcons["sun"]).FontSize(22).TextColor(mint)
+		label(c, "亮度 "+level, 20, ink)
 		if touch(c, "dimmer", "−", 54) {
 			p.adjust("brightness", -10)
 		}
@@ -273,7 +270,8 @@ func (p *voicePanel) deviceControls(c *ui.Context, s panelState) {
 		if s.muted {
 			vol = "静音"
 		}
-		label(c, "音量 "+vol, 20, mutedInk)
+		ui.Icon(c, controlIcons["volume"]).FontSize(22).TextColor(mint)
+		label(c, "音量 "+vol, 20, ink)
 		if touch(c, "quieter", "−", 54) {
 			p.adjust("volume", -10)
 		}
@@ -281,7 +279,7 @@ func (p *voicePanel) deviceControls(c *ui.Context, s panelState) {
 			p.adjust("volume", 10)
 		}
 		ui.Spacer(c)
-		if touch(c, "screen", "熄屏", 96) {
+		if touch(c, "screen", "熄屏", 112, "screen") {
 			p.adjust("screen", 0)
 		}
 	})
