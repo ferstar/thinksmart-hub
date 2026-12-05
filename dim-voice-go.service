@@ -6,6 +6,7 @@ PartOf=dim-voice-aec.service
 
 [Service]
 WorkingDirectory=%h
+EnvironmentFile=%h/.config/dim/env
 ExecStart=/usr/local/bin/dim-voice-go
 Restart=on-failure
 RestartSec=2
