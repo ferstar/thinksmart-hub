@@ -7,6 +7,16 @@ import (
 	"time"
 )
 
+type voiceAction string
+
+const (
+	manualSpeak voiceAction = "speak"
+	manualAbort voiceAction = "abort"
+	manualEnd   voiceAction = "end"
+)
+
+var voiceActions = make(chan voiceAction, 4)
+
 type wakeDetector struct {
 	model   *sherpa.KeywordSpotter
 	stream  *sherpa.OnlineStream
@@ -77,8 +87,24 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 	var until time.Time
 	var cleanUntil time.Time
 	var cueDone <-chan struct{}
+	var stopCue context.CancelFunc
 	var cueTail time.Time
 	listening := false
+	ended := false
+	startCue := func(name string, samples []byte) {
+		if stopCue != nil {
+			stopCue()
+		}
+		ctx, cancel := context.WithCancel(root)
+		stopCue = cancel
+		cueDone = playCue(ctx, name, samples)
+	}
+	startListening := func(seconds time.Duration) {
+		vad.Reset()
+		wake.reset()
+		listening, ended = true, false
+		until = time.Now().Add(seconds)
+	}
 	screenHint("release")
 	defer screenHint("release")
 	log.Print("[state] idle")
@@ -86,17 +112,53 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 	for {
 		var input []byte
 		select {
+		case <-root.Done():
+			if turn != nil {
+				turn.cancel()
+				<-turn.done
+			}
+			return
+		case action := <-voiceActions:
+			log.Printf("[control] %s", action)
+			if turn != nil {
+				turn.cancel()
+				cleanUntil = time.Now().Add(220 * time.Millisecond)
+			}
+			if stopCue != nil {
+				stopCue()
+			}
+			switch action {
+			case manualSpeak:
+				startListening(7 * time.Second)
+				screenHint("hold")
+				panel.transition("listening")
+				log.Print("[state] awake")
+			case manualAbort:
+				if listening || turn != nil {
+					startListening(6 * time.Second)
+					panel.transition("followup")
+					log.Print("[state] followup")
+				}
+			case manualEnd:
+				listening, ended = false, true
+				vad.Reset()
+				wake.reset()
+				panel.transition("idle")
+				screenHint("release")
+				log.Print("[state] idle")
+			}
+			continue
 		case <-cueDone:
+			stopCue()
+			stopCue = nil
 			cueDone = nil
 			cueTail = time.Now().Add(320 * time.Millisecond)
 			continue
 		case <-done:
 			done = nil
 			turn = nil
-			if !listening {
-				listening = true
-				until = time.Now().Add(6 * time.Second)
-				vad.Reset()
+			if !listening && !ended {
+				startListening(6 * time.Second)
 				log.Print("[state] followup")
 				panel.transition("followup")
 				cleanUntil = time.Now().Add(220 * time.Millisecond)
@@ -128,13 +190,11 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 					turn.cancel()
 					log.Print("[state] barge")
 				}
-				vad.Reset()
-				listening = true
-				until = time.Now().Add(7 * time.Second)
+				startListening(7 * time.Second)
 				log.Print("[state] awake")
 				panel.transition("listening")
 				screenHint("hold")
-				cueDone = playCue(root, "wake", wakeCue)
+				startCue("wake", wakeCue)
 				continue
 			}
 		case frame, ok := <-frames:
@@ -155,6 +215,9 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			}
 			input = frame
 		}
+		if !listening {
+			continue
+		}
 		samples, _ := bytesToFloat32(input)
 		vad.AcceptWaveform(samples)
 		if vad.IsSpeech() {
@@ -174,17 +237,18 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			wake.reset()
 			log.Print("[state] endpoint")
 			panel.transition("thinking")
-			cueDone = playCue(root, "thinking", thinkCue)
+			startCue("thinking", thinkCue)
 			go runTurn(ctx, turn, recognizer, client, segment.Samples, tts)
 			continue
 		}
 		if time.Now().After(until) {
 			listening = false
+			ended = true
 			vad.Reset()
 			wake.reset()
 			log.Print("[state] idle")
 			panel.transition("idle")
-			cueDone = playCue(root, "idle", idleCue)
+			startCue("idle", idleCue)
 			screenHint("release")
 		}
 	}

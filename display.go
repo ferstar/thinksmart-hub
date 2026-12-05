@@ -29,9 +29,13 @@ type voicePanel struct {
 	window   *mygo.Window
 	controls sync.Mutex
 	settings settingsPanel
+	album    photoAlbum
 }
 
-var panel = voicePanel{state: panelState{phase: "starting", volume: -1, brightness: -1}}
+var panel = voicePanel{
+	state: panelState{phase: "starting", volume: -1, brightness: -1},
+	album: photoAlbum{actions: make(chan string, 4)},
+}
 
 func (p *voicePanel) change(fn func(*panelState)) {
 	p.Lock()
@@ -168,6 +172,10 @@ func (p *voicePanel) view(c *ui.Context) {
 	w, h := c.Size()
 	pad := max(float32(22), min(w*.045, 60))
 	clockSize := max(float32(50), min(h*.14, 112))
+	contentHeight := max(160, h-2*pad-164)
+	p.album.Lock()
+	slide := p.album.slide
+	p.album.Unlock()
 	ui.Column(c).Fill().Padding(pad).Gap(15).Background(ui.Hex("#10241f")).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(13).Children(func() {
 			ui.Box(c).Width(12).Height(12).Radius(6).Background(mint)
@@ -180,21 +188,44 @@ func (p *voicePanel) view(c *ui.Context) {
 				p.invalidate()
 			}
 		})
-		ui.Column(c).Gap(0).Children(func() {
-			ui.Text(c, now.Format("15:04")).Font("DejaVu Sans").FontSize(clockSize).TextColor(ink)
-			label(c, fmt.Sprintf("%d月%d日  星期%s", now.Month(), now.Day(), weekdays[now.Weekday()]), 24, mutedInk)
-		})
-		ui.Column(c).FillWidth().Grow(1).Gap(10).Justify(ui.Center).Children(func() {
-			if s.heard != "" {
-				label(c, "你 · "+s.heard, 24, mutedInk).FillWidth().MaxLines(2)
-			}
-			if s.reply != "" {
-				label(c, s.reply, 32, ink).FillWidth().MaxLines(4)
-			} else if s.phase == "idle" {
-				label(c, "说「你好威尔提」开始对话", 30, ink)
-			}
-			if s.notice != "" {
-				label(c, s.notice, 20, ui.Hex("#ffc18b"))
+		ui.Row(c).FillWidth().Grow(1).Gap(24).Children(func() {
+			ui.Column(c).Grow(1).Height(contentHeight).Gap(12).Children(func() {
+				ui.Column(c).Gap(0).Children(func() {
+					ui.Text(c, now.Format("15:04")).Font("DejaVu Sans").FontSize(clockSize).TextColor(ink)
+					label(c, fmt.Sprintf("%d月%d日  星期%s", now.Month(), now.Day(), weekdays[now.Weekday()]), 24, mutedInk)
+				})
+				ui.Column(c).FillWidth().Grow(1).Gap(10).Justify(ui.Center).Children(func() {
+					if s.heard != "" {
+						label(c, "你 · "+s.heard, 24, mutedInk).FillWidth().MaxLines(2)
+					}
+					if s.reply != "" {
+						label(c, s.reply, 32, ink).FillWidth().MaxLines(4)
+					} else if s.phase == "idle" {
+						label(c, "说「你好威尔提」或点「说话」", 28, ink).FillWidth().MaxLines(2)
+					}
+					if s.notice != "" {
+						label(c, s.notice, 20, ui.Hex("#ffc18b"))
+					}
+				})
+				ui.Row(c).FillWidth().Gap(12).Children(func() {
+					for _, control := range []struct {
+						action voiceAction
+						title  string
+					}{{manualSpeak, "说话"}, {manualAbort, "打断"}, {manualEnd, "结束"}} {
+						if touch(c, string(control.action), control.title, 106) && s.phase != "starting" {
+							select {
+							case voiceActions <- control.action:
+							default:
+							}
+						}
+					}
+				})
+			})
+			if slide.bitmap != nil {
+				photoWidth, photoHeight := ui.ImageSize(slide.bitmap)
+				available := w - 2*pad
+				frameWidth := min(available*.56, (contentHeight-66)*photoWidth/photoHeight)
+				p.album.view(c, slide, frameWidth, contentHeight)
 			}
 		})
 		p.deviceControls(c, s)
@@ -257,6 +288,7 @@ func runDisplay(ctx context.Context, stop context.CancelFunc) {
 		panel.window = win
 		panel.Unlock()
 		go func() { defer close(done); runVoice(ctx); mygo.App.Quit() }()
+		go panel.album.run(ctx, win.Invalidate)
 		go func() {
 			var lastMinute int64 = -1
 			ticker := time.NewTicker(5 * time.Second)
