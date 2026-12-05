@@ -28,6 +28,7 @@ type voicePanel struct {
 	state    panelState
 	window   *mygo.Window
 	controls sync.Mutex
+	settings settingsPanel
 }
 
 var panel = voicePanel{state: panelState{phase: "starting", volume: -1, brightness: -1}}
@@ -157,6 +158,10 @@ func (p *voicePanel) view(c *ui.Context) {
 	p.Lock()
 	s := p.state
 	p.Unlock()
+	if p.settings.tab != "" {
+		p.settings.view(c, p, s)
+		return
+	}
 	now := time.Now()
 	weekdays := [...]string{"日", "一", "二", "三", "四", "五", "六"}
 	states := map[string]string{"starting": "正在准备", "idle": "待机", "listening": "正在聆听", "thinking": "正在思考", "speaking": "正在回答", "followup": "等待续聊"}
@@ -169,6 +174,11 @@ func (p *voicePanel) view(c *ui.Context) {
 			label(c, "威尔提", 26, ink).Bold()
 			ui.Spacer(c)
 			label(c, states[s.phase], 24, mint)
+			if touch(c, "settings", "设置", 96) {
+				p.settings.tab = "wifi"
+				p.settings.run(p, "", nil)
+				p.invalidate()
+			}
 		})
 		ui.Column(c).Gap(0).Children(func() {
 			ui.Text(c, now.Format("15:04")).Font("DejaVu Sans").FontSize(clockSize).TextColor(ink)
@@ -187,42 +197,55 @@ func (p *voicePanel) view(c *ui.Context) {
 				label(c, s.notice, 20, ui.Hex("#ffc18b"))
 			}
 		})
-		ui.Box(c).FillWidth().Height(1).Background(ui.Hex("#38524a"))
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			level := "自动"
-			if s.brightness >= 0 {
-				level = fmt.Sprintf("%d%%", s.brightness)
-			}
-			label(c, "亮度 "+level, 20, mutedInk)
-			if touch(c, "dimmer", "−", 54) {
-				p.adjust("brightness", -10)
-			}
-			if touch(c, "brighter", "+", 54) {
-				p.adjust("brightness", 10)
-			}
-			if touch(c, "auto", "自动", 76) {
-				p.adjust("auto", 0)
-			}
-			ui.Spacer(c)
-			vol := "—"
-			if s.volume >= 0 {
-				vol = fmt.Sprintf("%d%%", s.volume)
-			}
-			if s.muted {
-				vol = "静音"
-			}
-			label(c, "音量 "+vol, 20, mutedInk)
-			if touch(c, "quieter", "−", 54) {
-				p.adjust("volume", -10)
-			}
-			if touch(c, "louder", "+", 54) {
-				p.adjust("volume", 10)
-			}
-			ui.Spacer(c)
-			if touch(c, "screen", "熄屏", 96) {
-				p.adjust("screen", 0)
-			}
-		})
+		p.deviceControls(c, s)
+	})
+}
+
+func (p *voicePanel) invalidate() {
+	p.Lock()
+	window := p.window
+	p.Unlock()
+	if window != nil {
+		window.Invalidate()
+	}
+}
+
+func (p *voicePanel) deviceControls(c *ui.Context, s panelState) {
+	ui.Box(c).FillWidth().Height(1).Background(ui.Hex("#38524a"))
+	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+		level := "自动"
+		if s.brightness >= 0 {
+			level = fmt.Sprintf("%d%%", s.brightness)
+		}
+		label(c, "亮度 "+level, 20, mutedInk)
+		if touch(c, "dimmer", "−", 54) {
+			p.adjust("brightness", -10)
+		}
+		if touch(c, "brighter", "+", 54) {
+			p.adjust("brightness", 10)
+		}
+		if touch(c, "auto", "自动", 76) {
+			p.adjust("auto", 0)
+		}
+		ui.Spacer(c)
+		vol := "—"
+		if s.volume >= 0 {
+			vol = fmt.Sprintf("%d%%", s.volume)
+		}
+		if s.muted {
+			vol = "静音"
+		}
+		label(c, "音量 "+vol, 20, mutedInk)
+		if touch(c, "quieter", "−", 54) {
+			p.adjust("volume", -10)
+		}
+		if touch(c, "louder", "+", 54) {
+			p.adjust("volume", 10)
+		}
+		ui.Spacer(c)
+		if touch(c, "screen", "熄屏", 96) {
+			p.adjust("screen", 0)
+		}
 	})
 }
 
