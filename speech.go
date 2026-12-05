@@ -38,14 +38,18 @@ type clauseAudio struct {
 	file         string
 }
 
-func speak(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts, sentences <-chan string, start time.Time) <-chan struct{} {
+func speak(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts, sentences <-chan string, start time.Time, mode string) <-chan struct{} {
 	finished := make(chan struct{})
 	chunks := make(chan clauseAudio, 1)
 	keywords, _ := os.ReadFile(kwFile)
 	go func() {
 		defer close(chunks)
 		first := true
-		useEdge := true
+		useEdge := mode != "local"
+		voice := "zh-CN-XiaoxiaoNeural"
+		if mode == "yunxi" {
+			voice = "zh-CN-YunxiNeural"
+		}
 		for text := range sentences {
 			if ctx.Err() != nil {
 				return
@@ -68,7 +72,7 @@ func speak(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts, sentenc
 				}
 			}
 			if useEdge {
-				chunk.file = synthSentence(ctx, text)
+				chunk.file = synthSentence(ctx, text, voice)
 			}
 			if chunk.file == "" {
 				if ctx.Err() != nil {

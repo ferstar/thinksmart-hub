@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
@@ -36,12 +37,24 @@ func saveSessionID(path, id string) error {
 	return os.Rename(file.Name(), path)
 }
 
-func (a *ACP) openVoiceSession(ctx context.Context) error {
+func (a *ACP) openVoiceSession(ctx context.Context, model modelChoice) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
 	path := filepath.Join(home, ".local/state/dim/session_id")
+	binding := path + ".model"
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(model.Provider+"\x00"+model.Model)))
+	record, err := os.ReadFile(binding)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := saveSessionID(binding, hash); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if strings.TrimSpace(string(record)) != hash {
+		path += "." + hash
+	}
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read voice session: %w", err)

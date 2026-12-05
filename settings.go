@@ -16,6 +16,7 @@ type settingsResult struct {
 
 type settingsPanel struct {
 	tab, notice, busy string
+	preferenceNotice  string
 	page, keyboard    int
 	target            wifiNetwork
 	password          string
@@ -67,16 +68,19 @@ func (s *settingsPanel) view(c *ui.Context, p *voicePanel, panel panelState) {
 			}
 			label(c, "设置", 32, ink).Bold()
 			ui.Spacer(c)
-			for _, tab := range []struct{ id, title string }{{"wifi", "Wi-Fi"}, {"bt", "蓝牙"}} {
+			for _, tab := range []struct{ id, title, icon string }{
+				{"wifi", "Wi-Fi", "wifi"}, {"bt", "蓝牙", "bt"}, {"voice", "语音", "mic"}, {"model", "模型", "settings"},
+			} {
 				title := tab.title
 				if tab.id == s.tab {
 					title = "● " + title
 				}
-				if touch(c, "settings-"+tab.id, title, 142, tab.id) {
-					if tab.id != s.tab {
+				if touch(c, "settings-"+tab.id, title, 142, tab.icon) {
+					if tab.id != s.tab && (tab.id == "wifi" || tab.id == "bt") {
 						s.run(p, "", nil)
 					}
 					s.tab, s.page, s.target, s.password = tab.id, 0, wifiNetwork{}, ""
+					s.preferenceNotice = ""
 					p.invalidate()
 				}
 			}
@@ -87,6 +91,10 @@ func (s *settingsPanel) view(c *ui.Context, p *voicePanel, panel panelState) {
 				s.passwordView(c, p)
 			case s.tab == "wifi":
 				s.wifiView(c, p)
+			case s.tab == "voice":
+				s.voiceView(c, p)
+			case s.tab == "model":
+				s.modelView(c, p)
 			default:
 				s.bluetoothView(c, p)
 			}

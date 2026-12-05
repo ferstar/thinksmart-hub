@@ -74,7 +74,10 @@ func (w *wakeDetector) feed(samples []float32, rms float64) bool {
 	return false
 }
 
-func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, client **ACP, vad *sherpa.VoiceActivityDetector, tts *sherpa.OfflineTts) {
+func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, client **ACP, tts *sherpa.OfflineTts) {
+	silence := currentVoiceSettings().Silence
+	vad := newVoiceVAD(silence)
+	defer func() { sherpa.DeleteVoiceActivityDetector(vad) }()
 	wake := newWakeDetector()
 	defer sherpa.DeleteKeywordSpotter(wake.model)
 	defer func() { sherpa.DeleteOnlineStream(wake.stream) }()
@@ -85,6 +88,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 	var turn *voiceTurn
 	var done <-chan struct{}
 	var until time.Time
+	var followupStart time.Time
 	var cleanUntil time.Time
 	var cueDone <-chan struct{}
 	var stopCue context.CancelFunc
@@ -95,15 +99,45 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 		if stopCue != nil {
 			stopCue()
 		}
+		if !currentVoiceSettings().Cues {
+			return
+		}
 		ctx, cancel := context.WithCancel(root)
 		stopCue = cancel
 		cueDone = playCue(ctx, name, samples)
 	}
 	startListening := func(seconds time.Duration) {
+		if next := currentVoiceSettings().Silence; next != silence {
+			replacement := newVoiceVAD(next)
+			sherpa.DeleteVoiceActivityDetector(vad)
+			vad, silence = replacement, next
+			log.Printf("[vad] silence_ms=%d", silence)
+		}
 		vad.Reset()
 		wake.reset()
 		listening, ended = true, false
 		until = time.Now().Add(seconds)
+		followupStart = time.Time{}
+	}
+	enterIdle := func() {
+		listening, ended = false, true
+		followupStart = time.Time{}
+		vad.Reset()
+		wake.reset()
+		panel.transition("idle")
+		screenHint("release")
+		log.Print("[state] idle")
+	}
+	startFollowup := func() {
+		seconds := currentVoiceSettings().Followup
+		if seconds == 0 {
+			enterIdle()
+			return
+		}
+		startListening(time.Duration(seconds) * time.Second)
+		followupStart = time.Now()
+		panel.transition("followup")
+		log.Print("[state] followup")
 	}
 	screenHint("release")
 	defer screenHint("release")
@@ -135,17 +169,10 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 				log.Print("[state] awake")
 			case manualAbort:
 				if listening || turn != nil {
-					startListening(6 * time.Second)
-					panel.transition("followup")
-					log.Print("[state] followup")
+					startFollowup()
 				}
 			case manualEnd:
-				listening, ended = false, true
-				vad.Reset()
-				wake.reset()
-				panel.transition("idle")
-				screenHint("release")
-				log.Print("[state] idle")
+				enterIdle()
 			}
 			continue
 		case <-cueDone:
@@ -158,9 +185,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			done = nil
 			turn = nil
 			if !listening && !ended {
-				startListening(6 * time.Second)
-				log.Print("[state] followup")
-				panel.transition("followup")
+				startFollowup()
 				cleanUntil = time.Now().Add(220 * time.Millisecond)
 			}
 			continue
@@ -218,9 +243,13 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 		if !listening {
 			continue
 		}
+		if !followupStart.IsZero() {
+			until = followupStart.Add(time.Duration(currentVoiceSettings().Followup) * time.Second)
+		}
 		samples, _ := bytesToFloat32(input)
 		vad.AcceptWaveform(samples)
 		if vad.IsSpeech() {
+			followupStart = time.Time{}
 			until = time.Now().Add(2 * time.Second)
 		}
 		if !vad.IsEmpty() {
@@ -234,6 +263,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			turn = &voiceTurn{cancel: cancel, done: make(chan struct{})}
 			done = turn.done
 			listening = false
+			followupStart = time.Time{}
 			wake.reset()
 			log.Print("[state] endpoint")
 			panel.transition("thinking")
@@ -242,14 +272,8 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			continue
 		}
 		if time.Now().After(until) {
-			listening = false
-			ended = true
-			vad.Reset()
-			wake.reset()
-			log.Print("[state] idle")
-			panel.transition("idle")
+			enterIdle()
 			startCue("idle", idleCue)
-			screenHint("release")
 		}
 	}
 }

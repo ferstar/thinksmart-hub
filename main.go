@@ -36,17 +36,27 @@ const (
 )
 
 type ACP struct {
-	mu        sync.Mutex
-	cmd       *exec.Cmd
-	stdin     io.WriteCloser
-	lines     chan string
-	stop      chan struct{}
-	exited    chan struct{}
-	reqID     int
-	sessionID string
+	modelRevision uint64
+	mu            sync.Mutex
+	cmd           *exec.Cmd
+	stdin         io.WriteCloser
+	lines         chan string
+	stop          chan struct{}
+	exited        chan struct{}
+	reqID         int
+	sessionID     string
 }
 
 func NewACP(ctx context.Context) (*ACP, error) {
+	revision := modelRevision.Load()
+	config, err := readModelConfiguration()
+	if err != nil {
+		return nil, err
+	}
+	rememberProfile, err := prepareModelDaemon(ctx)
+	if err != nil {
+		return nil, err
+	}
 	cmd := exec.Command("dimcode", "acp", "--home", dimHome, "--model-config", modelCfg)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -56,6 +66,7 @@ func NewACP(ctx context.Context) (*ACP, error) {
 	if err != nil {
 		return nil, err
 	}
+	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -80,10 +91,15 @@ func NewACP(ctx context.Context) (*ACP, error) {
 		a.Close()
 		return nil, err
 	}
-	if err := a.openVoiceSession(ctx); err != nil {
+	if err := a.openVoiceSession(ctx, config.Default); err != nil {
 		a.Close()
 		return nil, err
 	}
+	a.modelRevision = revision
+	if err := rememberProfile(); err != nil {
+		log.Printf("[dim] remember model profile: %v", err)
+	}
+	log.Printf("[dim] ACP model %s/%s", config.Default.Provider, config.Default.Model)
 	return a, nil
 }
 
@@ -252,7 +268,7 @@ func cleanForTTS(s string) string {
 	return strings.TrimSpace(r.Replace(s))
 }
 
-func synthSentence(ctx context.Context, text string) string {
+func synthSentence(ctx context.Context, text, voice string) string {
 	text = cleanForTTS(text)
 	if text == "" {
 		return ""
@@ -266,7 +282,7 @@ func synthSentence(ctx context.Context, text string) string {
 	file.Close()
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, edgeTTS, "--voice", "zh-CN-XiaoxiaoNeural", "--text", text, "--write-media", tmp)
+	cmd := exec.CommandContext(ctx, edgeTTS, "--voice", voice, "--text", text, "--write-media", tmp)
 	if err := cmd.Run(); err != nil {
 		if !errors.Is(ctx.Err(), context.Canceled) {
 			log.Printf("[tts] synthesis failed: %v", err)
@@ -316,6 +332,11 @@ func main() {
 		return
 	}
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+	settings := readVoiceSettings()
+	liveVoiceSettings.Store(&settings)
+	if err := syncScreenTimeout(settings); err != nil {
+		log.Printf("[settings] screen timeout: %v", err)
+	}
 	root, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if os.Getenv("DIM_DISPLAY") == "1" {
@@ -370,13 +391,20 @@ func runTurn(ctx context.Context, turn *voiceTurn, recognizer *sherpa.OfflineRec
 	defer close(turn.done)
 	defer turn.cancel()
 	start := time.Now()
-	text, err := lanTranscript(ctx, samples)
+	settings := currentVoiceSettings()
+	var text string
+	var err error
+	if settings.ASR == "lan" {
+		text, err = lanTranscript(ctx, samples)
+	}
 	if ctx.Err() != nil {
 		return
 	}
 	path := "lan"
-	if err != nil {
-		log.Printf("[asr] LAN fallback after %dms: %v", time.Since(start).Milliseconds(), err)
+	if settings.ASR == "local" || err != nil {
+		if err != nil {
+			log.Printf("[asr] LAN fallback after %dms: %v", time.Since(start).Milliseconds(), err)
+		}
 		path = "local"
 		stream := sherpa.NewOfflineStream(recognizer)
 		stream.AcceptWaveform(sampleRate, samples)
@@ -389,6 +417,10 @@ func runTurn(ctx context.Context, turn *voiceTurn, recognizer *sherpa.OfflineRec
 		return
 	}
 	panel.transcript(ctx, text)
+	if *client != nil && (*client).modelRevision != modelRevision.Load() {
+		(*client).Close()
+		*client = nil
+	}
 	if *client != nil {
 		select {
 		case <-(*client).exited:
@@ -407,7 +439,7 @@ func runTurn(ctx context.Context, turn *voiceTurn, recognizer *sherpa.OfflineRec
 		}
 	}
 	sentences := make(chan string, 8)
-	finished := speak(ctx, turn, tts, sentences, start)
+	finished := speak(ctx, turn, tts, sentences, start, settings.TTS)
 	err = (*client).AskStreaming(ctx, text, sentences)
 	close(sentences)
 	if err != nil {
@@ -462,11 +494,14 @@ func listen(root context.Context, recognizer *sherpa.OfflineRecognizer, acp *ACP
 			acp.Close()
 		}
 	}()
-	cfg := sherpa.VadModelConfig{SampleRate: sampleRate, NumThreads: 1, Provider: "cpu", SileroVad: sherpa.SileroVadModelConfig{Model: vadModel, Threshold: 0.52, MinSpeechDuration: 0.16, MinSilenceDuration: 0.55, MaxSpeechDuration: 12, WindowSize: chunkFloats}}
+	conversation(root, recognizer, &acp, tts)
+}
+
+func newVoiceVAD(silence int) *sherpa.VoiceActivityDetector {
+	cfg := sherpa.VadModelConfig{SampleRate: sampleRate, NumThreads: 1, Provider: "cpu", SileroVad: sherpa.SileroVadModelConfig{Model: vadModel, Threshold: 0.52, MinSpeechDuration: 0.16, MinSilenceDuration: float32(silence) / 1000, MaxSpeechDuration: 12, WindowSize: chunkFloats}}
 	vad := sherpa.NewVoiceActivityDetector(&cfg, 20)
 	if vad == nil {
 		log.Fatal("[vad] could not load Silero model")
 	}
-	defer sherpa.DeleteVoiceActivityDetector(vad)
-	conversation(root, recognizer, &acp, vad, tts)
+	return vad
 }

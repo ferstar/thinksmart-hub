@@ -62,6 +62,14 @@ func updateScreen(action, value string) error {
 	}
 	seq := time.Now().UnixNano()
 	switch action {
+	case "timeout":
+		seconds, err := strconv.Atoi(value)
+		if err != nil || seconds < 0 {
+			return errors.New("invalid screen timeout")
+		}
+		state["idle"], state["after"] = seconds, seconds
+		state["seq"] = seq
+		delete(state, "poke")
 	case "off":
 		state["hold"] = false
 		state["blank_seq"] = seq
@@ -115,7 +123,7 @@ func updateScreen(action, value string) error {
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return err
 	}
-	if action == "release" {
+	if action == "release" || action == "timeout" {
 		return nil
 	}
 	if socket, err := os.Stat(filepath.Join(filepath.Dir(path), "dim-display")); err == nil && socket.Mode()&os.ModeSocket != 0 {
