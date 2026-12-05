@@ -272,13 +272,17 @@ func synthSentence(ctx context.Context, text string) string {
 	}
 	tmp := file.Name()
 	file.Close()
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, edgeTTS, "--voice", "zh-CN-XiaoxiaoNeural", "--text", text, "--write-media", tmp)
 	if err := cmd.Run(); err != nil {
 		if !errors.Is(ctx.Err(), context.Canceled) {
 			log.Printf("[tts] synthesis failed: %v", err)
 		}
+		os.Remove(tmp)
+		return ""
+	}
+	if info, err := os.Stat(tmp); err != nil || info.Size() == 0 {
 		os.Remove(tmp)
 		return ""
 	}

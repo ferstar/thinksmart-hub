@@ -41,7 +41,12 @@ def main():
                           "source_name=dim_aec_mic", "sink_name=dim_aec_sink", "aec_method=webrtc", "rate=48000", "channels=1",
                           "source_properties=priority.session=1", "sink_properties=priority.session=1")
                 if "dim_aec_mic" in names("sources") and "dim_aec_sink" in names("sinks"):
-                    clock = subprocess.Popen(["paplay", "--device=dim_aec_sink", "--raw", "--rate=16000", "--channels=1", "--format=s16le", "--latency-msec=35", "/dev/zero"])
+                    with open('/dev/zero', 'rb') as silence:
+                        clock = subprocess.Popen([
+                            'pw-play', '--target=dim_aec_sink', '--rate=48000', '--channels=1',
+                            '--format=s16', '--latency=10ms', '--properties',
+                            '{ node.name = dim-aec-clock node.force-quantum = 480 }', '-'
+                        ], stdin=silence)
                     subprocess.run(["systemd-notify", "--ready"], check=True)
                     break
         except (OSError, subprocess.SubprocessError) as error:

@@ -24,7 +24,7 @@ func sink() string   { return setting("DIM_AUDIO_SINK", "dim_aec_sink") }
 func loadVoice() *sherpa.OfflineTts {
 	dir := setting("DIM_VOICE_DIR", dimHome+"/huayan")
 	if _, err := os.Stat(dir + "/voice.onnx"); err != nil {
-		log.Printf("[tts] Edge fallback: %v", err)
+		log.Printf("[tts] offline voice unavailable: %v", err)
 		return nil
 	}
 	model := sherpa.OfflineTtsModelConfig{Vits: sherpa.OfflineTtsVitsModelConfig{Model: dir + "/voice.onnx", Tokens: dir + "/tokens.txt", DataDir: "/usr/lib/aarch64-linux-gnu/espeak-ng-data", NoiseScale: .667, NoiseScaleW: .8, LengthScale: 1}, NumThreads: 2, Provider: "cpu"}
@@ -44,6 +44,7 @@ func speak(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts, sentenc
 	go func() {
 		defer close(chunks)
 		first := true
+		useEdge := true
 		for text := range sentences {
 			if ctx.Err() != nil {
 				return
@@ -64,16 +65,22 @@ func speak(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts, sentenc
 					chunk.containsWake = true
 				}
 			}
-			if tts != nil {
-				chunk.pcm = tts.Generate(text, 0, 1.06)
+			if useEdge {
+				chunk.file = synthSentence(ctx, text)
 			}
-			if chunk.pcm == nil || len(chunk.pcm.Samples) == 0 {
+			if chunk.file == "" {
 				if ctx.Err() != nil {
 					return
 				}
-				chunk.pcm = nil
-				chunk.file = synthSentence(ctx, text)
-				if chunk.file == "" {
+				if tts == nil {
+					continue
+				}
+				if useEdge {
+					log.Print("[tts] Edge unavailable, using offline voice for this reply")
+					useEdge = false
+				}
+				chunk.pcm = tts.Generate(text, 0, 1.06)
+				if chunk.pcm == nil || len(chunk.pcm.Samples) == 0 {
 					continue
 				}
 			}
@@ -98,7 +105,11 @@ func speak(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts, sentenc
 				continue
 			}
 			if first {
-				log.Printf("[latency] render_ms=%d", time.Since(start).Milliseconds())
+				backend := "edge"
+				if chunk.pcm != nil {
+					backend = "local"
+				}
+				log.Printf("[latency] render_ms=%d tts=%s", time.Since(start).Milliseconds(), backend)
 				first = false
 			}
 			turn.playing.Store(true)
