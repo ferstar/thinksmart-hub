@@ -175,7 +175,14 @@ func (p *voicePanel) view(c *ui.Context) {
 	contentHeight := max(160, h-2*pad-164)
 	p.album.Lock()
 	slide := p.album.slide
+	fullscreen := p.album.fullscreen
 	p.album.Unlock()
+	if fullscreen != nil {
+		ui.Image(c.Key("album-fullscreen"), fullscreen).Width(w).Height(h).
+			Fit(ui.Contain).Background(ui.Hex("#000000")).
+			OnClick(func() { p.album.showPhoto(nil, p.invalidate) })
+		return
+	}
 	ui.Column(c).Fill().Padding(pad).Gap(15).Background(ui.Hex("#10241f")).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(13).Children(func() {
 			ui.Box(c).Width(12).Height(12).Radius(6).Background(mint)
@@ -225,7 +232,7 @@ func (p *voicePanel) view(c *ui.Context) {
 				photoWidth, photoHeight := ui.ImageSize(slide.bitmap)
 				available := w - 2*pad
 				frameWidth := min(available*.56, (contentHeight-66)*photoWidth/photoHeight)
-				p.album.view(c, slide, frameWidth, contentHeight)
+				p.album.view(c, slide, frameWidth, contentHeight, p.invalidate)
 			}
 		})
 		p.deviceControls(c, s)

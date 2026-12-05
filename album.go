@@ -33,8 +33,9 @@ type albumSlide struct {
 
 type photoAlbum struct {
 	sync.Mutex
-	slide   albumSlide
-	actions chan string
+	slide      albumSlide
+	actions    chan string
+	fullscreen *ui.Bitmap
 }
 
 func photoFiles(directory string) []photoFile {
@@ -94,6 +95,12 @@ func (a *photoAlbum) run(ctx context.Context, invalidate func()) {
 	defer ticker.Stop()
 	action := ""
 	for {
+		a.Lock()
+		viewingPhoto := a.fullscreen != nil
+		a.Unlock()
+		if viewingPhoto {
+			changedAt = time.Now()
+		}
 		photos := photoFiles(directory)
 		usable := photos[:0]
 		for _, photo := range photos {
@@ -160,14 +167,21 @@ func (a *photoAlbum) send(action string) {
 	}
 }
 
-func (a *photoAlbum) view(c *ui.Context, slide albumSlide, width, height float32) {
+func (a *photoAlbum) showPhoto(bitmap *ui.Bitmap, invalidate func()) {
+	a.Lock()
+	a.fullscreen = bitmap
+	a.Unlock()
+	invalidate()
+}
+
+func (a *photoAlbum) view(c *ui.Context, slide albumSlide, width, height float32, invalidate func()) {
 	photoWidth, photoHeight := ui.ImageSize(slide.bitmap)
 	frameHeight := min(height-66, width*photoHeight/photoWidth)
 	panelWidth := max(width, 310)
 	ui.Column(c).Width(panelWidth).Height(height).Gap(8).Justify(ui.Center).Children(func() {
 		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
 			ui.Image(c.Key("album-photo"), slide.bitmap).Width(width).Height(frameHeight).
-				Fit(ui.Contain).Radius(16).OnClick(func() { a.send("next") })
+				Fit(ui.Contain).Radius(16).OnClick(func() { a.showPhoto(slide.bitmap, invalidate) })
 		})
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			label(c, fmt.Sprintf("相册  %d / %d", slide.index, slide.total), 19, mutedInk)
