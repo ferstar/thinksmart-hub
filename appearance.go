@@ -27,6 +27,9 @@ func makeControlIcons() map[string]*ui.SVG {
 		"music":      `<path d="M9 18V6l11-3v12"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="17" cy="15" rx="3" ry="2"/>`,
 		"previous":   `<path d="M5 5v14m14-14-11 7 11 7z"/>`,
 		"next":       `<path d="M19 5v14M5 5l11 7-11 7z"/>`,
+		"repeat":     `<path d="M4 10V8a3 3 0 0 1 3-3h13m-4-3 4 3-4 3m4 6v2a3 3 0 0 1-3 3H4m4-3-4 3 4 3"/>`,
+		"repeat-one": `<path d="M4 10V8a3 3 0 0 1 3-3h13m-4-3 4 3-4 3m4 6v2a3 3 0 0 1-3 3H4m4-3-4 3 4 3m2-11 2-1v6"/>`,
+		"shuffle":    `<path d="M3 6h3c4 0 6 12 11 12h4m-3-3 3 3-3 3M3 18h3c4 0 6-12 11-12h4m-3-3 3 3-3 3"/>`,
 		"minus":      `<path d="M5 12h14"/>`,
 		"plus":       `<path d="M5 12h14m-7-7v14"/>`,
 	}

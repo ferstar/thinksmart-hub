@@ -36,7 +36,7 @@ type voicePanel struct {
 var panel = voicePanel{
 	state: panelState{phase: "starting", volume: -1, brightness: -1},
 	album: photoAlbum{actions: make(chan string, 4)},
-	music: musicPanel{commands: make(chan string, 4)},
+	music: musicPanel{commands: make(chan musicRequest, 4)},
 }
 
 func (p *voicePanel) change(fn func(*panelState)) {

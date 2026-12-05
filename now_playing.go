@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,7 @@ type musicLine struct {
 }
 
 type musicStatus struct {
+	Mode                                      string
 	State, Title, Artist, Album, Cover, Error string
 	TrackID                                   string `json:"track_id"`
 	Position                                  int64  `json:"position_ms"`
@@ -40,13 +42,18 @@ func (s musicStatus) active() bool {
 
 type musicPanel struct {
 	sync.Mutex
-	status   musicStatus
-	art      *ui.Bitmap
-	notice   string
-	commands chan string
+	status    musicStatus
+	art       *ui.Bitmap
+	notice    string
+	commands  chan musicRequest
+	lastTouch time.Time
 }
 
-func musicCommand(ctx context.Context, command string) (musicStatus, error) {
+type musicRequest struct {
+	Command, Query, TrackID string
+}
+
+func musicCommand(ctx context.Context, command musicRequest) (musicStatus, error) {
 	var status musicStatus
 	socket := filepath.Join(filepath.Dir(screenPath()), "mygo-music-voice.sock")
 	conn, err := (&net.Dialer{Timeout: 300 * time.Millisecond}).DialContext(ctx, "unix", socket)
@@ -55,7 +62,7 @@ func musicCommand(ctx context.Context, command string) (musicStatus, error) {
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(1500 * time.Millisecond))
-	if err := json.NewEncoder(conn).Encode(map[string]string{"command": command}); err != nil {
+	if err := json.NewEncoder(conn).Encode(command); err != nil {
 		return status, err
 	}
 	err = json.NewDecoder(io.LimitReader(conn, 2<<20)).Decode(&status)
@@ -130,7 +137,7 @@ func (m *musicPanel) run(ctx context.Context, invalidate func()) {
 	defer ticker.Stop()
 	failures := 0
 	for {
-		next, err := musicCommand(ctx, "status")
+		next, err := musicCommand(ctx, musicRequest{Command: "status"})
 		if err == nil {
 			failures = 0
 		} else {
@@ -212,6 +219,66 @@ func (m *musicPanel) run(ctx context.Context, invalidate func()) {
 	}
 }
 
+func (m *musicPanel) send(command musicRequest) {
+	select {
+	case m.commands <- command:
+	default:
+	}
+}
+
+func (m *musicPanel) scrub(c *ui.Context, status musicStatus, width float32) int64 {
+	position := status.Position
+	bar := ui.ButtonBase(c.Key("music-progress")).Width(width).Height(32).
+		Role(ui.RoleSlider).Label("播放进度").Range(0, float64(status.Duration), float64(status.Position))
+	dragging := false
+	trackWidth := max(1, width-16)
+	seekAt := func(x float32) int64 {
+		return int64(float64(status.Duration) * float64(min(1, max(0, (x-8)/trackWidth))))
+	}
+	seek := func(target int64) {
+		position = target
+		m.send(musicRequest{"seek", strconv.FormatInt(target, 10), status.TrackID})
+	}
+	if status.Duration > 0 {
+		x, _, _ := bar.PointerPosition()
+		_, _, dragging = bar.Dragged()
+		_, _, released := bar.DragEnded()
+		clicked := bar.Clicked()
+		for _, finger := range bar.Touches() {
+			m.lastTouch = time.Now()
+			switch finger.Phase {
+			case ui.TouchBegan, ui.TouchMoved, ui.TouchStationary:
+				position, dragging = seekAt(finger.X), true
+			case ui.TouchEnded:
+				seek(seekAt(finger.X))
+			}
+			break
+		}
+		if time.Since(m.lastTouch) > 200*time.Millisecond {
+			switch {
+			case clicked || released:
+				seek(seekAt(x))
+			case dragging:
+				position = seekAt(x)
+			}
+		}
+	}
+	ratio := float32(0)
+	if status.Duration > 0 {
+		ratio = min(1, max(0, float32(position)/float32(status.Duration)))
+	}
+	bar.Draw(func(p *ui.Painter, r ui.Rect) {
+		color, radius := mint, float32(7)
+		if dragging {
+			color, radius = ink, 9
+		}
+		p.Fill(ui.Rect{X: r.X + 8, Y: r.Y + 13, W: trackWidth, H: 6}, ui.Hex("#38524a"), 3)
+		p.Fill(ui.Rect{X: r.X + 8, Y: r.Y + 13, W: trackWidth * ratio, H: 6}, color, 3)
+		p.Fill(ui.Rect{X: r.X + 8 + trackWidth*ratio - radius, Y: r.Y + 16 - radius, W: radius * 2, H: radius * 2}, color, radius)
+	})
+	return position
+}
+
 func musicTime(ms int64) string {
 	seconds := max(int64(0), ms/1000)
 	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
@@ -273,16 +340,9 @@ func (m *musicPanel) view(c *ui.Context, status musicStatus, art *ui.Bitmap, not
 			})
 		})
 		ui.Column(c).FillWidth().Grow(1).Gap(5).Justify(ui.Center).Children(func() { renderMusicLyrics(c, status) })
-		line := max(float32(1), width-40)
-		ratio := float32(0)
-		if status.Duration > 0 {
-			ratio = min(1, max(0, float32(status.Position)/float32(status.Duration)))
-		}
-		ui.Row(c).Width(line).Height(5).Radius(3).Background(ui.Hex("#38524a")).Children(func() {
-			ui.Box(c).Width(line * ratio).Height(5).Radius(3).Background(mint)
-		})
+		position := m.scrub(c, status, max(float32(1), width-40))
 		ui.Row(c).FillWidth().Children(func() {
-			label(c, musicTime(status.Position), 16, mutedInk)
+			label(c, musicTime(position), 16, mutedInk)
 			ui.Spacer(c)
 			if strings.TrimSpace(notice) != "" {
 				label(c, notice, 16, mint)
@@ -299,14 +359,21 @@ func (m *musicPanel) view(c *ui.Context, status musicStatus, art *ui.Bitmap, not
 			action, caption, icon = "resume", "播放", "play"
 		}
 		ui.Row(c).FillWidth().Gap(8).Justify(ui.Center).Children(func() {
+			modeAction, modeTitle, modeIcon := "single", "顺序", "repeat"
+			switch status.Mode {
+			case "single":
+				modeAction, modeTitle, modeIcon = "shuffle", "单曲", "repeat-one"
+			case "shuffle":
+				modeAction, modeTitle, modeIcon = "sequential", "随机", "shuffle"
+			}
+			if touch(c, "music-mode", modeTitle, max(64, (width-72)/5), modeIcon) {
+				m.send(musicRequest{Command: "mode", Query: modeAction})
+			}
 			for _, item := range []struct{ action, title, icon string }{
 				{"previous", "上一首", "previous"}, {action, caption, icon}, {"next", "下一首", "next"}, {"stop", "停止", "stop"},
 			} {
-				if touch(c, "music-"+item.action, item.title, max(64, (width-64)/4), item.icon) {
-					select {
-					case m.commands <- item.action:
-					default:
-					}
+				if touch(c, "music-"+item.action, item.title, max(64, (width-72)/5), item.icon) {
+					m.send(musicRequest{Command: item.action})
 				}
 			}
 		})
