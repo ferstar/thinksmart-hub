@@ -29,7 +29,6 @@ const (
 	asrDir         = "/home/ubuntu/.local/share/dim/sensevoice"
 	kwsDir         = "/opt/thinksmart/client/current/models/kws-zh"
 	kwFile         = "/home/ubuntu/.config/dim/keywords.txt"
-	wakeWav        = "/home/ubuntu/.config/dim/wake.wav"
 	edgeTTS        = "/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/.venv/bin/edge-tts"
 	dimHome        = "/home/ubuntu/.local/share/dim"
 	voiceWorkspace = "/home/ubuntu/.config/dim/voice-workspace"

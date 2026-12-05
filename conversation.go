@@ -4,7 +4,6 @@ import (
 	"context"
 	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
 	"log"
-	"os/exec"
 	"time"
 )
 
@@ -77,6 +76,8 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 	var done <-chan struct{}
 	var until time.Time
 	var cleanUntil time.Time
+	var cueDone <-chan struct{}
+	var cueTail time.Time
 	listening := false
 	screenHint("release")
 	defer screenHint("release")
@@ -84,6 +85,10 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 	for {
 		var input []byte
 		select {
+		case <-cueDone:
+			cueDone = nil
+			cueTail = time.Now().Add(320 * time.Millisecond)
+			continue
 		case <-done:
 			done = nil
 			turn = nil
@@ -102,6 +107,9 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			}
 			if frame == nil {
 				wake.reset()
+				continue
+			}
+			if cueDone != nil || time.Now().Before(cueTail) {
 				continue
 			}
 			if listening {
@@ -123,8 +131,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 				until = time.Now().Add(7 * time.Second)
 				log.Print("[state] awake")
 				screenHint("hold")
-				cleanUntil = time.Now().Add(350 * time.Millisecond)
-				go func() { _ = exec.CommandContext(root, "pw-play", "--target="+sink(), "--latency=32ms", wakeWav).Run() }()
+				cueDone = playCue(root, "wake", wakeCue)
 				continue
 			}
 		case frame, ok := <-frames:
@@ -140,7 +147,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 				vad.Reset()
 				continue
 			}
-			if !listening || !time.Now().Before(cleanUntil) {
+			if !listening || (cueDone == nil && !time.Now().Before(cueTail) && !time.Now().Before(cleanUntil)) {
 				continue
 			}
 			input = frame
@@ -163,6 +170,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			listening = false
 			wake.reset()
 			log.Print("[state] endpoint")
+			cueDone = playCue(root, "thinking", thinkCue)
 			go runTurn(ctx, turn, recognizer, client, segment.Samples, tts)
 			continue
 		}
@@ -171,6 +179,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			vad.Reset()
 			wake.reset()
 			log.Print("[state] idle")
+			cueDone = playCue(root, "idle", idleCue)
 			screenHint("release")
 		}
 	}
