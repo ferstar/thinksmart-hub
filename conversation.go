@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
 	"log"
 	"time"
@@ -95,6 +97,28 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 	var cueTail time.Time
 	listening := false
 	ended := false
+	var musicToken string
+	musicLease := time.NewTicker(5 * time.Second)
+	defer musicLease.Stop()
+	releaseMusic := func() {
+		if musicToken == "" {
+			return
+		}
+		token := musicToken
+		musicToken = ""
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, _ = musicCommand(ctx, musicRequest{Command: "voice-release", Query: token})
+	}
+	defer releaseMusic()
+	holdMusic := func() {
+		if musicToken == "" {
+			var random [16]byte
+			_, _ = rand.Read(random[:])
+			musicToken = hex.EncodeToString(random[:])
+		}
+		_, _ = musicCommand(root, musicRequest{Command: "voice-hold", Query: musicToken})
+	}
 	startCue := func(name string, samples []byte) {
 		if stopCue != nil {
 			stopCue()
@@ -127,6 +151,9 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 		panel.transition("idle")
 		screenHint("release")
 		log.Print("[state] idle")
+		if turn == nil {
+			releaseMusic()
+		}
 	}
 	startFollowup := func() {
 		seconds := currentVoiceSettings().Followup
@@ -146,6 +173,11 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 	for {
 		var input []byte
 		select {
+		case <-musicLease.C:
+			if musicToken != "" {
+				holdMusic()
+			}
+			continue
 		case <-root.Done():
 			if turn != nil {
 				turn.cancel()
@@ -163,6 +195,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			}
 			switch action {
 			case manualSpeak:
+				holdMusic()
 				startListening(7 * time.Second)
 				screenHint("hold")
 				panel.transition("listening")
@@ -184,6 +217,9 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 		case <-done:
 			done = nil
 			turn = nil
+			if ended {
+				releaseMusic()
+			}
 			if !listening && !ended {
 				startFollowup()
 				cleanUntil = time.Now().Add(220 * time.Millisecond)
@@ -215,6 +251,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 					turn.cancel()
 					log.Print("[state] barge")
 				}
+				holdMusic()
 				startListening(7 * time.Second)
 				log.Print("[state] awake")
 				panel.transition("listening")
