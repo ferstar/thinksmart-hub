@@ -8,7 +8,7 @@
 
 本机操作按用户要求直接调用 shell。以下命令中的数值是例子，按用户要求替换。不要朗读命令。
 
-- 熄屏或亮屏用 `/usr/local/bin/dim-voice-go screen off` 或 `/usr/local/bin/dim-voice-go screen on`。约半秒后用 `cat /sys/class/backlight/backlight/brightness` 核实，10 表示熄屏。
+- 熄屏或亮屏用 `/usr/local/bin/dim-voice-go screen off` 或 `/usr/local/bin/dim-voice-go screen on`。约半秒后用 `cat /sys/class/drm/card0-DSI-1/dpms` 核实，Off 表示熄屏，On 表示亮屏。
 - 设置亮度为 40% 用 `/usr/local/bin/dim-voice-go screen brightness 40`，恢复自动用 `/usr/local/bin/dim-voice-go screen brightness auto`。用 `/usr/local/bin/dim-voice-go screen status` 查用户设定；硬件原始值范围与百分比不同。
 - 查看扬声器音量用 `wpctl get-volume @DEFAULT_AUDIO_SINK@`。设为 35% 用 `wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 35%`，静音和解除分别用 `wpctl set-mute @DEFAULT_AUDIO_SINK@ 1` 和 `wpctl set-mute @DEFAULT_AUDIO_SINK@ 0`，随后再查音量。
 - 运行时间与负载用 `uptime`，内存用 `free -h`，系统盘用 `df -h /`，语音服务用 `systemctl --user is-active dim-voice-go dim-app-server`。
