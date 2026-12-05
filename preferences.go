@@ -178,14 +178,6 @@ func (c modelConfiguration) choices() []modelChoice {
 				choices = append(choices, modelChoice{provider.ID, id})
 			}
 		}
-		if provider.ID == "deepseek" {
-			for _, id := range []string{"deepseek-chat", "deepseek-reasoner"} {
-				choice := modelChoice{provider.ID, id}
-				if !slices.Contains(choices, choice) {
-					choices = append(choices, choice)
-				}
-			}
-		}
 	}
 	return choices
 }
@@ -201,25 +193,6 @@ func saveModelChoice(choice modelChoice) error {
 	if config.Default == choice {
 		return nil
 	}
-	var providers []map[string]json.RawMessage
-	if err := json.Unmarshal(config.raw["providers"], &providers); err != nil {
-		return err
-	}
-	for index, provider := range config.Providers {
-		if provider.ID != choice.Provider || slices.ContainsFunc(provider.Models, func(model map[string]json.RawMessage) bool {
-			return modelID(model) == choice.Model
-		}) {
-			continue
-		}
-		common := map[string]json.RawMessage{
-			"contextWindow":   json.RawMessage("64000"),
-			"maxOutputTokens": json.RawMessage("8192"),
-			"config":          json.RawMessage(`{"maxTokens":4096}`),
-		}
-		common["id"], _ = json.Marshal(choice.Model)
-		models := append(provider.Models, common)
-		providers[index]["models"], _ = json.Marshal(models)
-	}
 	var selection map[string]json.RawMessage
 	if err := json.Unmarshal(config.raw["defaultModel"], &selection); err != nil || selection == nil {
 		selection = make(map[string]json.RawMessage)
@@ -227,9 +200,93 @@ func saveModelChoice(choice modelChoice) error {
 	selection["providerId"], _ = json.Marshal(choice.Provider)
 	selection["modelId"], _ = json.Marshal(choice.Model)
 	config.raw["defaultModel"], _ = json.Marshal(selection)
-	config.raw["providers"], _ = json.Marshal(providers)
 	if err := writeSettings(modelCfg, config.raw); err != nil {
 		return fmt.Errorf("save model: %w", err)
+	}
+	modelRevision.Add(1)
+	return nil
+}
+
+func jsonObject(raw json.RawMessage) map[string]json.RawMessage {
+	var object map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &object)
+	if object == nil {
+		object = make(map[string]json.RawMessage)
+	}
+	return object
+}
+
+func (c modelConfiguration) thinking() (string, bool) {
+	if c.Default.Provider != "deepseek" {
+		return "", false
+	}
+	for _, provider := range c.Providers {
+		if provider.ID != c.Default.Provider {
+			continue
+		}
+		for _, model := range provider.Models {
+			if modelID(model) != c.Default.Model {
+				continue
+			}
+			options := jsonObject(jsonObject(jsonObject(model["config"])["providerOptions"])["openai-compatible"])
+			var mode, effort string
+			_ = json.Unmarshal(jsonObject(options["thinking"])["type"], &mode)
+			_ = json.Unmarshal(options["reasoningEffort"], &effort)
+			if mode == "disabled" {
+				return "off", true
+			}
+			if slices.Contains([]string{"low", "high", "max"}, effort) {
+				return effort, true
+			}
+			return "default", true
+		}
+	}
+	return "", false
+}
+
+func saveThinking(choice modelChoice, effort string) error {
+	config, err := readModelConfiguration()
+	if err != nil {
+		return err
+	}
+	if _, supported := config.thinking(); !supported || config.Default != choice ||
+		!slices.Contains([]string{"default", "off", "low", "high", "max"}, effort) {
+		return errors.New("thinking setting not available")
+	}
+	var providers []map[string]json.RawMessage
+	if err := json.Unmarshal(config.raw["providers"], &providers); err != nil {
+		return err
+	}
+	for index, provider := range config.Providers {
+		if provider.ID != choice.Provider {
+			continue
+		}
+		for _, model := range provider.Models {
+			if modelID(model) != choice.Model {
+				continue
+			}
+			settings := jsonObject(model["config"])
+			options := jsonObject(settings["providerOptions"])
+			compatible := jsonObject(options["openai-compatible"])
+			delete(compatible, "thinking")
+			delete(compatible, "reasoningEffort")
+			switch effort {
+			case "off":
+				compatible["thinking"] = json.RawMessage(`{"type":"disabled"}`)
+			case "default":
+			default:
+				compatible["thinking"] = json.RawMessage(`{"type":"enabled"}`)
+				compatible["reasoningEffort"], _ = json.Marshal(effort)
+			}
+			options["openai-compatible"], _ = json.Marshal(compatible)
+			settings["providerOptions"], _ = json.Marshal(options)
+			model["config"], _ = json.Marshal(settings)
+		}
+		providers[index]["models"], _ = json.Marshal(provider.Models)
+	}
+	config.raw["providers"], _ = json.Marshal(providers)
+	if err := writeSettings(modelCfg, config.raw); err != nil {
+		return err
 	}
 	modelRevision.Add(1)
 	return nil

@@ -37,14 +37,18 @@ func saveSessionID(path, id string) error {
 	return os.Rename(file.Name(), path)
 }
 
-func (a *ACP) openVoiceSession(ctx context.Context, model modelChoice) error {
+func (a *ACP) openVoiceSession(ctx context.Context, model modelChoice, effort string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
 	path := filepath.Join(home, ".local/state/dim/session_id")
 	binding := path + ".model"
-	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(model.Provider+"\x00"+model.Model)))
+	profile := model.Provider + "\x00" + model.Model
+	if effort != "" && effort != "off" {
+		profile += "\x00" + effort
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(profile)))
 	record, err := os.ReadFile(binding)
 	if errors.Is(err, os.ErrNotExist) {
 		if err := saveSessionID(binding, hash); err != nil {

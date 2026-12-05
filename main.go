@@ -91,7 +91,8 @@ func NewACP(ctx context.Context) (*ACP, error) {
 		a.Close()
 		return nil, err
 	}
-	if err := a.openVoiceSession(ctx, config.Default); err != nil {
+	effort, _ := config.thinking()
+	if err := a.openVoiceSession(ctx, config.Default, effort); err != nil {
 		a.Close()
 		return nil, err
 	}

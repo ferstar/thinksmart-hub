@@ -68,7 +68,17 @@ func (s *settingsPanel) modelView(c *ui.Context, p *voicePanel) {
 		return
 	}
 	settingsRow(c, "当前模型", config.Default.Provider+" / "+config.Default.Model, func() {})
-	label(c, "下次提问生效，各模型分别保留对话", 18, mutedInk)
+	if effort, supported := config.thinking(); supported {
+		settingOptions(c, p, "thinking", "思考深度", effort, []string{"default", "off", "low", "high", "max"}, func(value string) string {
+			return map[string]string{"default": "默认", "off": "关闭", "low": "低", "high": "高", "max": "最高"}[value]
+		}, func(value string) {
+			s.preferenceNotice = "思考深度已保存"
+			if err := saveThinking(config.Default, value); err != nil {
+				s.preferenceNotice = "思考深度保存失败"
+			}
+		})
+	}
+	label(c, "下次提问生效，各模型和思考档位分别保留对话", 18, mutedInk)
 	choices := config.choices()
 	first, end := s.pages(c, p, len(choices))
 	for _, choice := range choices[first:end] {
