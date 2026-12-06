@@ -1,12 +1,17 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
+	"fmt"
 	"log"
+	"os"
+	"strings"
 	"time"
+
+	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
 )
 
 type voiceAction string
@@ -28,12 +33,51 @@ type wakeDetector struct {
 }
 
 func newWakeDetector() *wakeDetector {
+	if err := validateWakeKeywords(kwsDir+"/tokens.txt", kwFile); err != nil {
+		log.Fatalf("[wake] %v", err)
+	}
 	cfg := sherpa.KeywordSpotterConfig{FeatConfig: sherpa.FeatureConfig{SampleRate: sampleRate, FeatureDim: 80}, ModelConfig: sherpa.OnlineModelConfig{Transducer: sherpa.OnlineTransducerModelConfig{Encoder: kwsDir + "/encoder.onnx", Decoder: kwsDir + "/decoder.onnx", Joiner: kwsDir + "/joiner.onnx"}, Tokens: kwsDir + "/tokens.txt", NumThreads: 1, Provider: "cpu"}, MaxActivePaths: 8, KeywordsScore: 2, KeywordsThreshold: .25, KeywordsFile: kwFile}
 	model := sherpa.NewKeywordSpotter(&cfg)
 	if model == nil {
 		log.Fatal("cannot load wake model")
 	}
 	return &wakeDetector{model: model, stream: sherpa.NewKeywordStream(model)}
+}
+
+func validateWakeKeywords(tokensPath, keywordsPath string) error {
+	tokenFile, err := os.Open(tokensPath)
+	if err != nil {
+		return err
+	}
+	defer tokenFile.Close()
+	tokens := make(map[string]bool)
+	scanner := bufio.NewScanner(tokenFile)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) > 0 {
+			tokens[fields[0]] = true
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return err
+	}
+	keywordFile, err := os.Open(keywordsPath)
+	if err != nil {
+		return err
+	}
+	defer keywordFile.Close()
+	scanner = bufio.NewScanner(keywordFile)
+	for line := 1; scanner.Scan(); line++ {
+		for _, token := range strings.Fields(scanner.Text()) {
+			if strings.ContainsAny(token[:1], "@:#") {
+				continue
+			}
+			if !tokens[token] {
+				return fmt.Errorf("keyword line %d: unknown token %q", line, token)
+			}
+		}
+	}
+	return scanner.Err()
 }
 func (w *wakeDetector) reset() {
 	sherpa.DeleteOnlineStream(w.stream)
@@ -64,12 +108,13 @@ func (w *wakeDetector) feed(samples []float32, rms float64) bool {
 	}
 	for w.model.IsReady(w.stream) {
 		w.model.Decode(w.stream)
-		if w.model.GetResult(w.stream).Keyword != "" {
+		if keyword := w.model.GetResult(w.stream).Keyword; keyword != "" {
 			w.reset()
 			if time.Since(w.last) < 2*time.Second {
 				return false
 			}
 			w.last = time.Now()
+			log.Printf("[wake] matched %s", keyword)
 			return true
 		}
 	}

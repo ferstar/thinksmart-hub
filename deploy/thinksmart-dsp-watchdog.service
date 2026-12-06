@@ -1,0 +1,17 @@
+[Unit]
+Description=ThinkSmart DSP recovery watchdog
+After=systemd-journald.service
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/libexec/thinksmart-dsp-watchdog.py
+Restart=on-failure
+RestartSec=15
+StateDirectory=thinksmart-dsp-watchdog
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>威尔提 · 设备管理</title>
+<title>ThinkSmart · 设备管理</title>
 <style>
 :root{color-scheme:dark;background:#10241f;color:#f3f2e9;font:1rem/1.5 system-ui,sans-serif}
 body{max-width:60rem;margin:auto;padding:1.4rem}
@@ -17,7 +17,7 @@ button:active{transform:translateY(2px);background:#7ad2a3}
 ul{padding:0;list-style:none}li{display:flex;align-items:center;justify-content:space-between;gap:.8rem;border-top:1px solid #446359;overflow-wrap:anywhere}
 .notice{margin:0 0 .7rem;color:#a2ebc3}
 </style>
-<header><h1>威尔提 · 设备管理</h1>{{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}</header>
+<header><h1>ThinkSmart · 设备管理</h1>{{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}</header>
 <main>
 <section><h2 id="announce">远程播报</h2>
 <form method="post" aria-labelledby="announce"><input type="hidden" name="action" value="shout"><input type="hidden" name="csrf" value="{{.CSRF}}">

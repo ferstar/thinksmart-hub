@@ -206,7 +206,7 @@ func (p *voicePanel) view(c *ui.Context) {
 	ui.Column(c).Fill().Padding(pad).Gap(15).Background(ui.Hex("#10241f")).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(13).Children(func() {
 			ui.Box(c).Width(12).Height(12).Radius(6).Background(mint)
-			label(c, "威尔提", 26, ink).Bold()
+			label(c, "语音助手", 26, ink).Bold()
 			ui.Spacer(c)
 			status := states[s.phase]
 			if s.progress != "" {
@@ -235,7 +235,7 @@ func (p *voicePanel) view(c *ui.Context) {
 					if s.reply != "" {
 						label(c, s.reply, 32, ink).FillWidth().MaxLines(4)
 					} else if s.phase == "idle" {
-						label(c, "说「你好威尔提」或点「说话」", 28, ink).FillWidth().MaxLines(2)
+						label(c, "说「你好渣渣辉」或点「说话」", 28, ink).FillWidth().MaxLines(2)
 					}
 					if s.notice != "" {
 						label(c, s.notice, 20, ui.Hex("#ffc18b"))
@@ -321,7 +321,7 @@ func (p *voicePanel) deviceControls(c *ui.Context, s panelState) {
 func runDisplay(ctx context.Context, stop context.CancelFunc) {
 	done := make(chan struct{})
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{Title: "威尔提", Width: 1280, Height: 800, FullScreen: true, Content: ui.View(panel.view)})
+		win := mygo.NewWindow(mygo.WindowOptions{Title: "语音助手", Width: 1280, Height: 800, FullScreen: true, Content: ui.View(panel.view)})
 		panel.Lock()
 		panel.window = win
 		panel.Unlock()
