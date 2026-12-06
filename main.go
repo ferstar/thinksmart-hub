@@ -111,7 +111,7 @@ func (a *ACP) Close() {
 	a.cmd.Wait()
 }
 
-func (a *ACP) call(ctx context.Context, method string, params any, onChunk func(string)) (map[string]any, error) {
+func (a *ACP) call(ctx context.Context, method string, params any, onChunk func(string), progress ...func(string, string)) (map[string]any, error) {
 	a.mu.Lock()
 	a.reqID++
 	rid := a.reqID
@@ -170,11 +170,16 @@ func (a *ACP) call(ctx context.Context, method string, params any, onChunk func(
 		if m, _ := msg["method"].(string); m == "session/update" && onChunk != nil && ctx.Err() == nil {
 			if p, ok := msg["params"].(map[string]any); ok {
 				if u, ok := p["update"].(map[string]any); ok {
-					if u["sessionUpdate"] == "tool_call" {
-						if title, _ := u["title"].(string); title != "" {
-							fmt.Printf("[tool] %s\n", title)
+					kind, _ := u["sessionUpdate"].(string)
+					title, _ := u["title"].(string)
+					switch kind {
+					case "tool_call", "tool_call_update", "agent_message_chunk":
+						if len(progress) != 0 {
+							progress[0](kind, title)
 						}
-						onChunk("__TOOL_CALL__")
+					}
+					if kind == "tool_call" {
+						log.Printf("[tool] %s", title)
 					}
 					if u["sessionUpdate"] == "agent_message_chunk" {
 						if c, ok := u["content"].(map[string]any); ok && c["type"] == "text" {
@@ -196,7 +201,7 @@ func (a *ACP) call(ctx context.Context, method string, params any, onChunk func(
 	}
 }
 
-func (a *ACP) AskStreaming(ctx context.Context, text string, sentences chan<- string) error {
+func (a *ACP) AskStreaming(ctx context.Context, text string, sentences chan<- string, progress func(string, string)) error {
 	var buf strings.Builder
 	first := true
 	flush := func(force bool) {
@@ -240,26 +245,13 @@ func (a *ACP) AskStreaming(ctx context.Context, text string, sentences chan<- st
 			buf.WriteString(s[start:])
 		}
 	}
-	toolNotified := false
-	hasSpoken := false
 	_, err := a.call(ctx, "session/prompt", map[string]any{
 		"sessionId": a.sessionID,
 		"prompt":    []map[string]any{{"type": "text", "text": datedVoicePrompt(time.Now(), text)}},
 	}, func(chunk string) {
-		if chunk == "__TOOL_CALL__" {
-			if !toolNotified && !hasSpoken {
-				toolNotified = true
-				select {
-				case sentences <- "好的，正在处理。":
-				case <-ctx.Done():
-				}
-			}
-			return
-		}
-		hasSpoken = true
 		buf.WriteString(chunk)
 		flush(false)
-	})
+	}, progress)
 	flush(true)
 	return err
 }
@@ -382,6 +374,8 @@ func runVoice(root context.Context) {
 }
 
 type voiceTurn struct {
+	spoken      atomic.Bool
+	timedOut    atomic.Bool
 	echoKeyword atomic.Bool
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -439,16 +433,14 @@ func runTurn(ctx context.Context, turn *voiceTurn, recognizer *sherpa.OfflineRec
 			return
 		}
 	}
-	sentences := make(chan string, 8)
-	finished := speak(ctx, turn, tts, sentences, start, settings.TTS)
-	err = (*client).AskStreaming(ctx, text, sentences)
-	close(sentences)
-	if err != nil {
-		log.Printf("[dim] prompt: %v", err)
+	err = streamVoiceReply(ctx, turn, *client, tts, text, start, settings.TTS)
+	if err != nil || turn.timedOut.Load() {
+		if err != nil {
+			log.Printf("[dim] prompt: %v", err)
+		}
 		(*client).Close()
 		*client = nil
 	}
-	<-finished
 }
 
 func capture(ctx context.Context, target string, frames chan<- []byte) {

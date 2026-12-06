@@ -215,8 +215,13 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			cueTail = time.Now().Add(320 * time.Millisecond)
 			continue
 		case <-done:
+			timedOut := turn != nil && turn.timedOut.Load()
 			done = nil
 			turn = nil
+			if timedOut && !listening {
+				enterIdle()
+				continue
+			}
 			if ended {
 				releaseMusic()
 			}

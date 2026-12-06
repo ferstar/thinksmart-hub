@@ -18,6 +18,7 @@ import (
 )
 
 type panelState struct {
+	progress                    string
 	phase, heard, reply, notice string
 	volume, brightness          int
 	muted                       bool
@@ -54,6 +55,7 @@ func (p *voicePanel) change(fn func(*panelState)) {
 func (p *voicePanel) transition(phase string) {
 	p.change(func(s *panelState) {
 		s.phase = phase
+		s.progress = ""
 		if phase == "listening" || phase == "thinking" {
 			s.heard, s.reply = "", ""
 		}
@@ -191,7 +193,11 @@ func (p *voicePanel) view(c *ui.Context) {
 			ui.Box(c).Width(12).Height(12).Radius(6).Background(mint)
 			label(c, "威尔提", 26, ink).Bold()
 			ui.Spacer(c)
-			label(c, states[s.phase], 24, mint)
+			status := states[s.phase]
+			if s.progress != "" {
+				status = s.progress
+			}
+			label(c, status, 24, mint)
 			if touch(c, "settings", "设置", 110, "settings") {
 				p.settings.tab = "wifi"
 				p.settings.run(p, "", nil)

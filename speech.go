@@ -71,7 +71,10 @@ func speak(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts, sentenc
 					chunk.containsWake = true
 				}
 			}
-			if useEdge {
+			cached := cannedVoiceFile(text)
+			if cached != "" {
+				chunk.file = cached
+			} else if useEdge {
 				chunk.file = synthSentence(ctx, text, voice)
 			}
 			if chunk.file == "" {
@@ -119,6 +122,9 @@ func speak(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts, sentenc
 				first = false
 			}
 			turn.playing.Store(true)
+			if chunk.text != progressPhrase {
+				turn.spoken.Store(true)
+			}
 			panel.speaking(ctx, chunk.text)
 			turn.echoKeyword.Store(chunk.containsWake)
 			if chunk.pcm != nil {
