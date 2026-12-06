@@ -18,6 +18,7 @@ import (
 )
 
 type panelState struct {
+	alarm, weather              string
 	progress                    string
 	phase, heard, reply, notice string
 	volume, brightness          int
@@ -162,6 +163,20 @@ func (p *voicePanel) view(c *ui.Context) {
 	p.Lock()
 	s := p.state
 	p.Unlock()
+	if s.alarm != "" {
+		ui.Column(c).Fill().Padding(60).Gap(24).AlignItems(ui.Center).Justify(ui.Center).
+			Background(ui.Hex("#10241f")).Children(func() {
+			label(c, "提醒时间到了", 32, mint)
+			label(c, s.alarm, 48, ink).FillWidth().MaxLines(5)
+			if touch(c, "dismiss-reminder", "关闭", 160, "stop") {
+				select {
+				case dismissReminder <- struct{}{}:
+				default:
+				}
+			}
+		})
+		return
+	}
 	if p.settings.tab != "" {
 		p.settings.view(c, p, s)
 		return
@@ -209,6 +224,9 @@ func (p *voicePanel) view(c *ui.Context) {
 				ui.Column(c).Gap(0).Children(func() {
 					ui.Text(c, now.Format("15:04")).Font("DejaVu Sans").FontSize(clockSize).TextColor(ink)
 					label(c, fmt.Sprintf("%d月%d日  星期%s", now.Month(), now.Day(), weekdays[now.Weekday()]), 24, mutedInk)
+					if s.weather != "" {
+						label(c, s.weather, 20, mutedInk).MaxLines(1)
+					}
 				})
 				ui.Column(c).FillWidth().Grow(1).Gap(10).Justify(ui.Center).Children(func() {
 					if s.heard != "" {
@@ -310,6 +328,7 @@ func runDisplay(ctx context.Context, stop context.CancelFunc) {
 		go func() { defer close(done); runVoice(ctx); mygo.App.Quit() }()
 		go panel.album.run(ctx, win.Invalidate)
 		go panel.music.run(ctx, win.Invalidate)
+		go refreshWeather(ctx)
 		go func() {
 			var lastMinute int64 = -1
 			ticker := time.NewTicker(5 * time.Second)

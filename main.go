@@ -295,7 +295,7 @@ func playFile(ctx context.Context, path string) {
 		return
 	}
 	defer os.Remove(path)
-	if err := exec.CommandContext(ctx, "pw-play", "--target="+sink(), "--latency=32ms", path).Run(); err != nil && ctx.Err() == nil {
+	if err := exec.CommandContext(ctx, "pw-play", "--target="+sink(), "--volume="+speechVolume(ctx), "--latency=32ms", path).Run(); err != nil && ctx.Err() == nil {
 		log.Printf("[tts] playback failed: %v", err)
 	}
 }
@@ -317,6 +317,12 @@ func bytesToFloat32(b []byte) ([]float32, float64) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "reminder" {
+		if err := reminderCLI(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "screen" {
 		if err := screenCommand(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -332,6 +338,9 @@ func main() {
 	}
 	root, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if err := startUtilities(root); err != nil {
+		log.Printf("[utilities] %v", err)
+	}
 	if os.Getenv("DIM_DISPLAY") == "1" {
 		runDisplay(root, stop)
 		return
@@ -374,6 +383,7 @@ func runVoice(root context.Context) {
 }
 
 type voiceTurn struct {
+	localDone   atomic.Bool
 	spoken      atomic.Bool
 	timedOut    atomic.Bool
 	echoKeyword atomic.Bool
@@ -412,6 +422,9 @@ func runTurn(ctx context.Context, turn *voiceTurn, recognizer *sherpa.OfflineRec
 		return
 	}
 	panel.transcript(ctx, text)
+	if fastCommand(ctx, turn, text) {
+		return
+	}
 	if *client != nil && (*client).modelRevision != modelRevision.Load() {
 		(*client).Close()
 		*client = nil

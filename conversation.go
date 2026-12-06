@@ -98,6 +98,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 	listening := false
 	ended := false
 	var musicToken string
+	var alert bool
 	musicLease := time.NewTicker(5 * time.Second)
 	defer musicLease.Stop()
 	releaseMusic := func() {
@@ -172,7 +173,36 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 	panel.transition("idle")
 	for {
 		var input []byte
+		var pending <-chan announcement
+		if turn == nil && !listening && cueDone == nil && !alert {
+			pending = announcements
+		}
 		select {
+		case item := <-pending:
+			holdMusic()
+			screenHint("hold")
+			alert = item.Reminder
+			if alert {
+				panel.change(func(s *panelState) { s.alarm = item.Text })
+			}
+			ctx, cancel := context.WithTimeout(root, 30*time.Second)
+			ctx = context.WithValue(ctx, announcementVolumeKey{}, item.Volume)
+			turn = &voiceTurn{cancel: cancel, done: make(chan struct{})}
+			done = turn.done
+			ended = true
+			go announceVoice(ctx, turn, tts, item)
+			continue
+		case <-dismissReminder:
+			if alert {
+				alert = false
+				panel.change(func(s *panelState) { s.alarm = "" })
+				if turn != nil {
+					turn.cancel()
+				} else {
+					enterIdle()
+				}
+			}
+			continue
 		case <-musicLease.C:
 			if musicToken != "" {
 				holdMusic()
@@ -185,6 +215,9 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			}
 			return
 		case action := <-voiceActions:
+			if alert {
+				continue
+			}
 			log.Printf("[control] %s", action)
 			if turn != nil {
 				turn.cancel()
@@ -215,10 +248,15 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			cueTail = time.Now().Add(320 * time.Millisecond)
 			continue
 		case <-done:
-			timedOut := turn != nil && turn.timedOut.Load()
+			returnIdle := turn != nil && (turn.timedOut.Load() || turn.localDone.Load())
 			done = nil
 			turn = nil
-			if timedOut && !listening {
+			if alert {
+				screenHint("release")
+				releaseMusic()
+				continue
+			}
+			if returnIdle && !listening {
 				enterIdle()
 				continue
 			}
@@ -231,6 +269,9 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			}
 			continue
 		case frame, ok := <-wakeFrames:
+			if alert {
+				continue
+			}
 			if !ok {
 				wakeFrames = nil
 				continue

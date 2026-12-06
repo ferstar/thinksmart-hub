@@ -130,7 +130,7 @@ func speak(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts, sentenc
 			if chunk.pcm != nil {
 				var pcm bytes.Buffer
 				binary.Write(&pcm, binary.LittleEndian, chunk.pcm.Samples)
-				cmd := exec.CommandContext(ctx, "pw-play", "--target="+sink(), "--latency=32ms", "--channels=1", "--format=f32", "--rate="+strconv.Itoa(chunk.pcm.SampleRate), "-")
+				cmd := exec.CommandContext(ctx, "pw-play", "--target="+sink(), "--volume="+speechVolume(ctx), "--latency=32ms", "--channels=1", "--format=f32", "--rate="+strconv.Itoa(chunk.pcm.SampleRate), "-")
 				cmd.Stdin = &pcm
 				if err := cmd.Run(); err != nil && ctx.Err() == nil {
 					log.Printf("[tts] playback: %v", err)

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>威尔提 · 设备管理</title>
+<style>
+:root{color-scheme:dark;background:#10241f;color:#f3f2e9;font:1rem/1.5 system-ui,sans-serif}
+body{max-width:60rem;margin:auto;padding:1.4rem}
+h1,h2{margin:0 0 .7rem}h1{font-size:1.8rem}h2{font-size:1.2rem}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,25rem),1fr));gap:1rem}
+section{background:#19312c;border:1px solid #446359;border-radius:1.2rem;padding:1rem;min-width:0}
+form{display:grid;gap:.45rem;margin-block:.65rem}
+label,p{margin:0}
+input,select,textarea,button{box-sizing:border-box;max-width:100%;min-height:2.75rem;font:inherit;border-radius:.7rem;padding:.45rem .65rem;border:1px solid #648278;background:#10241f;color:inherit}
+textarea{width:100%;resize:vertical}button{background:#a2ebc3;color:#10241f;font-weight:650;justify-self:start;cursor:pointer}
+button:active{transform:translateY(2px);background:#7ad2a3}
+ul{padding:0;list-style:none}li{display:flex;align-items:center;justify-content:space-between;gap:.8rem;border-top:1px solid #446359;overflow-wrap:anywhere}
+.notice{margin:0 0 .7rem;color:#a2ebc3}
+</style>
+<header><h1>威尔提 · 设备管理</h1>{{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}</header>
+<main>
+<section><h2 id="announce">远程播报</h2>
+<form method="post" aria-labelledby="announce"><input type="hidden" name="action" value="shout"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="message">播报内容</label><textarea id="message" name="text" rows="2" maxlength="160" required></textarea>
+<label for="volume">播报音量（%，留空用设备音量）</label><input id="volume" name="volume" type="number" min="1" max="100" inputmode="numeric">
+<button>立即播报</button></form></section>
+<section><h2 id="reminders">提醒与闹钟</h2>
+<form method="post" aria-labelledby="reminders"><input type="hidden" name="action" value="add"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="kind">类型</label><select id="kind" name="kind"><option value="timer">计时器</option><option value="alarm">闹钟</option><option value="reminder">提醒</option></select>
+<label for="when">时间或时长</label><input id="when" name="when" aria-describedby="formats" required>
+<p id="formats">例如 5m、07:30 或 2026-12-06T20:00（设备时间）</p>
+<label for="reminder-text">提醒内容</label><input id="reminder-text" name="text" maxlength="160"><button>添加提醒</button></form>
+<ul>{{range .Reminders}}<li><span>{{localTime .At}} · {{.Text}}</span>
+<form method="post"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="delete"><input type="hidden" name="when" value="{{.ID}}"><button aria-label="删除提醒">删除</button></form></li>{{else}}<li>暂无提醒</li>{{end}}</ul></section>
+<section><h2 id="album">相册</h2>
+<form method="post" enctype="multipart/form-data" aria-labelledby="album"><input type="hidden" name="action" value="upload"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="photo">选择照片（最多 8 MB）</label><input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" required><button>上传照片</button></form>
+<ul>{{range .Photos}}<li><span>{{.}}</span>
+<form method="post"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="photo-delete"><input type="hidden" name="name" value="{{.}}"><button aria-label="删除照片">删除</button></form></li>{{else}}<li>暂无照片</li>{{end}}</ul></section>
+<section><h2 id="memory">长期记忆</h2>
+<form method="post" aria-labelledby="memory"><input type="hidden" name="action" value="memory"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="version" value="{{.Version}}">
+<label for="memory-text">编辑 MEMORY.md</label><textarea id="memory-text" name="memory" rows="10" spellcheck="false">{{.Memory}}</textarea><button>保存记忆</button></form></section>
+</main>
+</html>
