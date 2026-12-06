@@ -56,7 +56,7 @@ func (s *settingsPanel) view(c *ui.Context, p *voicePanel, panel panelState) {
 		}
 	}
 	w, _ := c.Size()
-	ui.Column(c).Fill().Padding(max(float32(22), min(w*.045, 60))).Gap(10).Background(ui.Hex("#10241f")).Children(func() {
+	ui.Column(c).Fill().Padding(max(float32(22), min(w*.045, 60))).Gap(10).Background(background).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 			if touch(c, "settings-back", "返回", 108, "back") {
 				if s.target.ssid != "" {
@@ -105,7 +105,7 @@ func (s *settingsPanel) view(c *ui.Context, p *voicePanel, panel panelState) {
 }
 
 func settingsRow(c *ui.Context, title, detail string, controls func()) {
-	ui.Row(c).FillWidth().Height(59).PaddingX(12).Radius(14).Background(ui.Hex("#142d26")).AlignItems(ui.Center).Gap(14).Children(func() {
+	ui.Row(c).FillWidth().Height(59).PaddingX(12).Radius(14).Background(surface).AlignItems(ui.Center).Gap(14).Children(func() {
 		ui.Column(c).Grow(1).Gap(0).Children(func() {
 			label(c, title, 21, ink).Bold().FillWidth().MaxLines(1)
 			if detail != "" {

@@ -120,46 +120,46 @@ func micBanner(c *ui.Context, status micStatus) {
 	})
 }
 
-func deviceStatusBar(c *ui.Context, state panelState) {
-	wifi, bluetooth := state.wifi, state.bluetooth
-	if wifi == "" {
-		wifi = "状态未知"
-	}
-	if bluetooth == "" {
-		bluetooth = "状态未知"
-	}
-	mic := map[micStatus]string{micUnknown: "状态未知", micReady: "可用", micPhysicalMute: "实体静音", micSoftwareMute: "软件静音"}[state.microphone]
+func volumeLabel(state panelState) string {
 	volume := "—"
 	if state.muted {
 		volume = "静音"
 	} else if state.volume >= 0 {
 		volume = fmt.Sprintf("%d%%", state.volume)
 	}
-	asr := "局域网优先"
+	return volume
+}
+
+func deviceStatusBar(c *ui.Context, state panelState) {
+	mic := map[micStatus]string{micUnknown: "状态未知", micReady: "可用", micPhysicalMute: "实体静音", micSoftwareMute: "软件静音"}[state.microphone]
+	asr, asrLabel := "LAN", "局域网识别优先"
 	if currentVoiceSettings().ASR == "local" {
-		asr = "仅本地"
+		asr, asrLabel = "本地", "仅本地识别"
 	}
-	ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
 		for _, item := range []struct {
 			icon, text string
 			highlight  bool
 		}{
-			{"wifi", "Wi-Fi " + wifi, wifi == "已连接"}, {"bt", "蓝牙 " + bluetooth, false},
-			{"mic", "麦克风 " + mic, state.microphone == micReady}, {"volume", "音量 " + volume, false},
-			{"asr", "识别 " + asr, false},
+			{"wifi", "Wi-Fi " + state.wifi, state.wifi == "已连接"}, {"bt", "蓝牙 " + state.bluetooth, state.bluetooth == "已开启"},
+			{"mic", "麦克风 " + mic, state.microphone == micReady},
 		} {
 			color, icon := mutedInk, item.icon
 			if item.highlight {
 				color = mint
 			}
 			if icon == "mic" && state.microphone.muted() {
-				color, icon = alertInk, "mic-off"
+				color, icon = mutedInk, "mic-off"
 			}
-			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, controlIcons[icon]).FontSize(17).TextColor(color)
-				label(c, item.text, 16, color).SingleLine()
-			})
+			ui.Icon(c, controlIcons[icon]).FontSize(19).TextColor(color).Label(item.text).Tooltip(item.text)
 		}
+		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, controlIcons["volume"]).FontSize(18).TextColor(mutedInk)
+			label(c, volumeLabel(state), 17, ink)
+		})
+		ui.Row(c).Height(28).PaddingX(10).Radius(14).Background(controlSurface).AlignItems(ui.Center).Tooltip(asrLabel).Children(func() {
+			label(c, asr, 14, mint).Label(asrLabel)
+		})
 	})
 }
 
@@ -169,13 +169,13 @@ func phaseBadge(c *ui.Context, phase, status string) {
 	case "listening":
 		color, icon = mint, "mic"
 	case "thinking":
-		color, icon = ui.Hex("#ffce91"), "scan"
+		color, icon = mint, "scan"
 	case "speaking":
-		color, icon = ui.Hex("#b2d6ff"), "volume"
+		color, icon = mint, "volume"
 	case "followup":
 		color, icon = mint, "mic"
 	}
-	ui.Row(c).Height(42).PaddingX(12).Gap(8).Radius(12).Background(surface).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).Height(32).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, controlIcons[icon]).FontSize(18).TextColor(color)
 		label(c, status, 20, color).MaxLines(1)
 	})

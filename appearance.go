@@ -48,35 +48,61 @@ func makeControlIcons() map[string]*ui.SVG {
 }
 
 func touch(c *ui.Context, id, title string, width float32, glyph ...string) bool {
-	button := ui.ButtonBase(c.Key(id)).Width(width).Height(58).Radius(15)
+	icon := ""
+	if len(glyph) > 0 {
+		icon = glyph[0]
+	}
+	return panelButton(c, id, title, title, icon, width, 58, false, false)
+}
+
+func iconButton(c *ui.Context, id, title, icon string, size float32, primary bool) bool {
+	return panelButton(c, id, "", title, icon, size, size, primary, true)
+}
+
+func panelButton(c *ui.Context, id, title, accessible, icon string, width, height float32, primary, round bool) bool {
+	radius := float32(13)
+	if round {
+		radius = height / 2
+	}
+	button := ui.ButtonBase(c.Key(id)).Width(width).Height(height).Radius(radius)
 	pressed := button.Pressed()
 	for _, finger := range button.Touches() {
 		if (finger.Phase == ui.TouchBegan || finger.Phase == ui.TouchMoved || finger.Phase == ui.TouchStationary) &&
-			finger.X >= 0 && finger.X < width && finger.Y >= 0 && finger.Y < 58 {
+			finger.X >= 0 && finger.X < width && finger.Y >= 0 && finger.Y < height {
 			pressed = true
 		}
 	}
 	foreground := ink
 	depth := float32(0)
+	fill := controlSurface
+	if primary {
+		fill, foreground = mint, ui.Hex("#101728")
+	} else if round {
+		fill = ui.RGBA(0, 0, 0, 0)
+	}
 	switch {
 	case pressed:
 		depth = 2
-		foreground = mint
-		button.Background(ui.Hex("#245248")).Border(1, mint).
-			InsetShadow(0, 2, 6, 0, ui.RGBA(0, 0, 0, .45))
+		if primary {
+			fill = ui.Hex("#829cf2")
+		} else {
+			fill = ui.Hex("#353e58")
+		}
 	case button.Hovered():
-		button.Background(ui.Hex("#2a4840")).Border(1, ui.Hex("#7d9c91"))
-	default:
-		button.Background(surface).Border(1, ui.Hex("#5c7c6e")).
-			Shadow(0, 2, 4, 0, ui.RGBA(0, 0, 0, .30))
+		if !primary {
+			fill = controlSurface
+		}
 	}
+	button.Background(fill)
 	depth = button.AnimateTo("press-depth", depth, ui.Animation{Duration: 90 * time.Millisecond})
-	button.Role(ui.RoleButton).Label(title).Children(func() {
+	button.Role(ui.RoleButton).Label(accessible).Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Translate(0, depth).Children(func() {
-			if len(glyph) > 0 {
-				if icon := controlIcons[glyph[0]]; icon != nil {
-					ui.Icon(c, icon).FontSize(20).TextColor(foreground)
+			if glyph := controlIcons[icon]; glyph != nil {
+				size := float32(21)
+				if primary && title == "" {
+					size = 29
 				}
+				ui.Icon(c, glyph).FontSize(size).TextColor(foreground)
 			}
 			if title != "" {
 				label(c, title, 20, foreground).SingleLine()

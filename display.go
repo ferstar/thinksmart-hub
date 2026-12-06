@@ -152,10 +152,13 @@ func (p *voicePanel) adjust(action string, step int) {
 	}()
 }
 
-var ink = ui.Hex("#f3f2e9")
-var mutedInk = ui.Hex("#b2c4be")
-var mint = ui.Hex("#a2ebc3")
-var surface = ui.Hex("#19312c")
+var ink = ui.Hex("#f4f6fa")
+var mutedInk = ui.Hex("#8e96a8")
+var mint = ui.Hex("#a8baff")
+var surface = ui.Hex("#161a24")
+var background = ui.Hex("#0c0e14")
+var controlSurface = ui.Hex("#222838")
+var divider = ui.Hex("#2b3242")
 
 func label(c *ui.Context, text string, size float32, color ui.Color) ui.Element {
 	return ui.Text(c, text).Font("Noto Sans CJK SC").FontSize(size).TextColor(color)
@@ -167,7 +170,7 @@ func (p *voicePanel) view(c *ui.Context) {
 	p.Unlock()
 	if s.alarm != "" {
 		ui.Column(c).Fill().Padding(60).Gap(24).AlignItems(ui.Center).Justify(ui.Center).
-			Background(ui.Hex("#10241f")).Children(func() {
+			Background(background).Children(func() {
 			micBanner(c, s.microphone)
 			label(c, "提醒时间到了", 32, mint)
 			label(c, s.alarm, 48, ink).FillWidth().MaxLines(5)
@@ -189,8 +192,8 @@ func (p *voicePanel) view(c *ui.Context) {
 	states := map[string]string{"starting": "正在准备", "idle": "待机", "listening": "正在聆听", "thinking": "正在思考", "speaking": "正在回答", "followup": "等待续聊"}
 	w, h := c.Size()
 	pad := max(float32(22), min(w*.045, 60))
-	clockSize := max(float32(50), min(h*.14, 112))
-	contentHeight := max(160, h-2*pad-199)
+	clockSize := max(float32(55), min(h*.185, 148))
+	contentHeight := max(160, h-2*pad-140)
 	if s.microphone.muted() {
 		contentHeight -= 71
 	}
@@ -209,76 +212,89 @@ func (p *voicePanel) view(c *ui.Context) {
 			OnClick(func() { p.album.showPhoto(nil, p.invalidate) })
 		return
 	}
-	ui.Column(c).Fill().Padding(pad).Gap(15).Background(ui.Hex("#10241f")).Children(func() {
+	ui.Column(c).Fill().Padding(pad).Gap(15).Background(background).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(13).Children(func() {
-			label(c, "语音助手", 24, ink).Bold()
 			ui.Spacer(c)
-			status := states[s.phase]
-			if s.progress != "" {
-				status = s.progress
-			}
-			phaseBadge(c, s.phase, status)
-			if touch(c, "settings", "设置", 110, "settings") {
+			deviceStatusBar(c, s)
+			if iconButton(c, "settings", "设置", "settings", 48, false) {
 				p.settings.tab = "wifi"
 				p.settings.run(p, "", nil)
 				p.invalidate()
 			}
 		})
-		deviceStatusBar(c, s)
 		micBanner(c, s.microphone)
-		ui.Row(c).FillWidth().Grow(1).Gap(24).Children(func() {
+		rightWidth := (w - 2*pad) * .52
+		if music.active() {
+			rightWidth = (w - 2*pad) * .49
+		}
+		ui.Row(c).FillWidth().Grow(1).Gap(32).Children(func() {
 			ui.Column(c).Grow(1).Height(contentHeight).Gap(12).Children(func() {
+				ui.Spacer(c)
 				ui.Column(c).Gap(0).Children(func() {
 					ui.Text(c, now.Format("15:04")).Font("DejaVu Sans").FontSize(clockSize).TextColor(ink)
-					label(c, fmt.Sprintf("%d月%d日  星期%s", now.Month(), now.Day(), weekdays[now.Weekday()]), 24, mutedInk)
+					detail := fmt.Sprintf("%d月%d日 · 星期%s", now.Month(), now.Day(), weekdays[now.Weekday()])
 					if s.weather != "" {
-						label(c, s.weather, 20, mutedInk).MaxLines(1)
+						detail += "   |   " + s.weather
 					}
+					label(c, detail, 21, mutedInk).FillWidth().MaxLines(1)
 				})
-				ui.Column(c).FillWidth().Grow(1).Gap(10).Padding(18).Radius(18).Background(ui.Hex("#152c26")).Justify(ui.Center).Children(func() {
-					if s.heard != "" {
-						label(c, "你说", 16, mint)
-						label(c, s.heard, 23, mutedInk).FillWidth().MaxLines(2)
-					}
-					if s.reply != "" {
-						label(c, s.reply, 28, ink).FillWidth().MaxLines(3)
-					} else if s.microphone.muted() {
-						label(c, "解除静音后即可说话", 25, alertInk)
-					} else if s.phase == "idle" {
-						label(c, "说「你好渣渣辉」或点「说话」", 28, ink).FillWidth().MaxLines(2)
+				active := s.phase != "idle" && s.phase != "starting"
+				ui.Column(c).FillWidth().Gap(9).MarginTop(18).Children(func() {
+					switch {
+					case s.phase == "starting" || active:
+						status := states[s.phase]
+						if s.progress != "" {
+							status = s.progress
+						}
+						phaseBadge(c, s.phase, status)
+						if s.heard != "" {
+							label(c, s.heard, 21, mutedInk).FillWidth().MaxLines(2)
+						}
+						if s.reply != "" {
+							label(c, s.reply, 27, ink).FillWidth().MaxLines(2)
+						}
+					case !s.microphone.muted():
+						label(c, "说「你好渣渣辉」唤醒", 22, mutedInk).FillWidth().MaxLines(1)
 					}
 					if s.notice != "" {
-						label(c, s.notice, 20, ui.Hex("#ffc18b"))
+						label(c, s.notice, 18, mutedInk)
 					}
 				})
-				ui.Row(c).FillWidth().Gap(12).Children(func() {
-					for _, control := range []struct {
-						action      voiceAction
-						title, icon string
-					}{{manualSpeak, "说话", "mic"}, {manualAbort, "打断", "pause"}, {manualEnd, "结束", "stop"}} {
-						if control.action == manualSpeak && s.microphone.muted() {
-							continue
-						}
-						if touch(c, string(control.action), control.title, 106, control.icon) && s.phase != "starting" {
-							select {
-							case voiceActions <- control.action:
-							default:
+				ui.Spacer(c)
+				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+					if !s.microphone.muted() && s.phase != "starting" && panelButton(c, "speak", "说话", "说话", "mic", 152, 62, true, true) {
+						sendVoiceAction(manualSpeak)
+					}
+					if active {
+						if s.phase == "speaking" || s.phase == "thinking" {
+							if touch(c, "abort", "打断", 98, "pause") {
+								sendVoiceAction(manualAbort)
 							}
 						}
+						if touch(c, "end", "结束", 98, "stop") {
+							sendVoiceAction(manualEnd)
+						}
+					}
+					if iconButton(c, "home-screen", "熄屏", "screen", 52, false) {
+						p.adjust("screen", 0)
 					}
 				})
 			})
 			if music.active() {
-				p.music.view(c, music, art, musicNotice, (w-2*pad)*.49, contentHeight)
+				p.music.view(c, music, art, musicNotice, rightWidth, contentHeight)
 			} else if slide.bitmap != nil {
-				photoWidth, photoHeight := ui.ImageSize(slide.bitmap)
-				available := w - 2*pad
-				frameWidth := min(available*.56, (contentHeight-66)*photoWidth/photoHeight)
-				p.album.view(c, slide, frameWidth, contentHeight, p.invalidate)
+				p.album.view(c, slide, rightWidth, contentHeight, p.invalidate)
 			}
 		})
-		p.deviceControls(c, s)
+		p.compactControls(c, s, false)
 	})
+}
+
+func sendVoiceAction(action voiceAction) {
+	select {
+	case voiceActions <- action:
+	default:
+	}
 }
 
 func (p *voicePanel) invalidate() {
@@ -291,42 +307,39 @@ func (p *voicePanel) invalidate() {
 }
 
 func (p *voicePanel) deviceControls(c *ui.Context, s panelState) {
-	ui.Box(c).FillWidth().Height(1).Background(ui.Hex("#38524a"))
+	p.compactControls(c, s, true)
+}
+
+func (p *voicePanel) compactControls(c *ui.Context, s panelState, screen bool) {
+	level := "自动"
+	if s.brightness >= 0 {
+		level = fmt.Sprintf("%d%%", s.brightness)
+	}
+	volume := volumeLabel(s)
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-		level := "自动"
-		if s.brightness >= 0 {
-			level = fmt.Sprintf("%d%%", s.brightness)
-		}
-		ui.Icon(c, controlIcons["sun"]).FontSize(22).TextColor(mint)
-		label(c, "亮度 "+level, 20, ink)
-		if touch(c, "dimmer", "−", 54) {
-			p.adjust("brightness", -10)
-		}
-		if touch(c, "brighter", "+", 54) {
-			p.adjust("brightness", 10)
-		}
-		if touch(c, "auto", "自动", 76) {
+		p.controlPill(c, "brightness", "亮度", "sun", level)
+		if s.brightness >= 0 && panelButton(c, "auto", "自动", "恢复自动亮度", "", 65, 44, false, true) {
 			p.adjust("auto", 0)
 		}
-		ui.Spacer(c)
-		vol := "—"
-		if s.volume >= 0 {
-			vol = fmt.Sprintf("%d%%", s.volume)
+		p.controlPill(c, "volume", "音量", "volume", volume)
+		if screen {
+			ui.Spacer(c)
+			if iconButton(c, "settings-screen", "熄屏", "screen", 44, false) {
+				p.adjust("screen", 0)
+			}
 		}
-		if s.muted {
-			vol = "静音"
+	})
+}
+
+func (p *voicePanel) controlPill(c *ui.Context, action, name, icon, value string) {
+	ui.Row(c).Height(44).PaddingX(6).Gap(2).Radius(22).Background(surface).AlignItems(ui.Center).Children(func() {
+		if iconButton(c, action+"-down", "降低"+name, "minus", 44, false) {
+			p.adjust(action, -10)
 		}
-		ui.Icon(c, controlIcons["volume"]).FontSize(22).TextColor(mint)
-		label(c, "音量 "+vol, 20, ink)
-		if touch(c, "quieter", "−", 54) {
-			p.adjust("volume", -10)
-		}
-		if touch(c, "louder", "+", 54) {
-			p.adjust("volume", 10)
-		}
-		ui.Spacer(c)
-		if touch(c, "screen", "熄屏", 112, "screen") {
-			p.adjust("screen", 0)
+		ui.Icon(c, controlIcons[icon]).FontSize(17).TextColor(mutedInk)
+		label(c, value, 16, ink).Width(44)
+		if iconButton(c, action+"-up", "提高"+name, "plus", 44, false) {
+			p.adjust(action, 10)
 		}
 	})
 }

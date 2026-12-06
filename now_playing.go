@@ -272,7 +272,7 @@ func (m *musicPanel) scrub(c *ui.Context, status musicStatus, width float32) int
 		if dragging {
 			color, radius = ink, 9
 		}
-		p.Fill(ui.Rect{X: r.X + 8, Y: r.Y + 13, W: trackWidth, H: 6}, ui.Hex("#38524a"), 3)
+		p.Fill(ui.Rect{X: r.X + 8, Y: r.Y + 13, W: trackWidth, H: 6}, divider, 3)
 		p.Fill(ui.Rect{X: r.X + 8, Y: r.Y + 13, W: trackWidth * ratio, H: 6}, color, 3)
 		p.Fill(ui.Rect{X: r.X + 8 + trackWidth*ratio - radius, Y: r.Y + 16 - radius, W: radius * 2, H: radius * 2}, color, radius)
 	})
@@ -319,32 +319,32 @@ func renderMusicLyrics(c *ui.Context, status musicStatus) {
 }
 
 func (m *musicPanel) view(c *ui.Context, status musicStatus, art *ui.Bitmap, notice string, width, height float32) {
-	ui.Column(c).Width(width).Height(height).Padding(20).Gap(9).Radius(24).
-		Background(surface).Border(1, ui.Hex("#39574c")).Children(func() {
+	ui.Column(c).Width(width).Height(height).Padding(27).Gap(10).Radius(32).
+		Background(surface).Border(1, divider).Children(func() {
 		title := map[string]string{"playing": "正在播放", "paused": "音乐已暂停", "loading": "正在加载音乐"}[status.State]
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, controlIcons["music"]).FontSize(18).TextColor(mint)
 			label(c, title, 17, mint)
 		})
-		artSize := max(float32(56), min(125, height*.24))
-		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
+		artSize := max(float32(56), min(170, height*.30))
+		ui.Row(c).FillWidth().Gap(22).AlignItems(ui.Center).Children(func() {
 			if art != nil {
-				ui.Image(c.Key("music-cover"), art).Size(artSize, artSize).Fit(ui.Cover).Radius(14)
+				ui.Image(c.Key("music-cover"), art).Size(artSize, artSize).Fit(ui.Cover).Radius(20)
 			} else {
-				ui.Box(c).Size(artSize, artSize).Radius(14).Background(ui.Hex("#25423a")).Center().Children(func() {
+				ui.Box(c).Size(artSize, artSize).Radius(20).Background(controlSurface).Center().Children(func() {
 					ui.Icon(c, controlIcons["music"]).FontSize(45).TextColor(mint)
 				})
 			}
 			ui.Column(c).Grow(1).Gap(5).Children(func() {
-				label(c, status.Title, 29, ink).Bold().FillWidth().MaxLines(2)
+				label(c, status.Title, 34, ink).Bold().FillWidth().MaxLines(2)
 				label(c, status.Artist, 20, mutedInk).FillWidth().MaxLines(1)
 				if status.Album != "" {
 					label(c, status.Album, 17, mutedInk).FillWidth().MaxLines(1)
 				}
 			})
 		})
-		ui.Column(c).FillWidth().Grow(1).Gap(5).Justify(ui.Center).Children(func() { renderMusicLyrics(c, status) })
-		position := m.scrub(c, status, max(float32(1), width-40))
+		ui.Column(c).FillWidth().Grow(1).Gap(10).Justify(ui.Center).Children(func() { renderMusicLyrics(c, status) })
+		position := m.scrub(c, status, max(float32(1), width-56))
 		ui.Row(c).FillWidth().Children(func() {
 			label(c, musicTime(position), 16, mutedInk)
 			ui.Spacer(c)
@@ -362,23 +362,30 @@ func (m *musicPanel) view(c *ui.Context, status musicStatus, art *ui.Bitmap, not
 		if status.State == "paused" {
 			action, caption, icon = "resume", "播放", "play"
 		}
-		ui.Row(c).FillWidth().Gap(8).Justify(ui.Center).Children(func() {
-			modeAction, modeTitle, modeIcon := "single", "顺序", "repeat"
+		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
+			modeAction, modeTitle, modeIcon := "single", "顺序循环", "repeat"
 			switch status.Mode {
 			case "single":
-				modeAction, modeTitle, modeIcon = "shuffle", "单曲", "repeat-one"
+				modeAction, modeTitle, modeIcon = "shuffle", "单曲循环", "repeat-one"
 			case "shuffle":
-				modeAction, modeTitle, modeIcon = "sequential", "随机", "shuffle"
+				modeAction, modeTitle, modeIcon = "sequential", "随机播放", "shuffle"
 			}
-			if touch(c, "music-mode", modeTitle, max(64, (width-72)/5), modeIcon) {
+			if iconButton(c, "music-mode", modeTitle, modeIcon, 48, false) {
 				m.send(musicRequest{Command: "mode", Query: modeAction})
 			}
-			for _, item := range []struct{ action, title, icon string }{
-				{"previous", "上一首", "previous"}, {action, caption, icon}, {"next", "下一首", "next"}, {"stop", "停止", "stop"},
-			} {
-				if touch(c, "music-"+item.action, item.title, max(64, (width-72)/5), item.icon) {
-					m.send(musicRequest{Command: item.action})
-				}
+			ui.Spacer(c)
+			if iconButton(c, "music-previous", "上一首", "previous", 56, false) {
+				m.send(musicRequest{Command: "previous"})
+			}
+			if iconButton(c, "music-toggle", caption, icon, 76, true) {
+				m.send(musicRequest{Command: action})
+			}
+			if iconButton(c, "music-next", "下一首", "next", 56, false) {
+				m.send(musicRequest{Command: "next"})
+			}
+			ui.Spacer(c)
+			if iconButton(c, "music-stop", "停止", "stop", 48, false) {
+				m.send(musicRequest{Command: "stop"})
 			}
 		})
 	})
