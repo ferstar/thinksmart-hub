@@ -25,16 +25,20 @@ type panelState struct {
 	phase, heard, reply, notice string
 	volume, brightness          int
 	muted                       bool
+	volumeUntil                 time.Time
 }
 
 type voicePanel struct {
 	sync.Mutex
-	state    panelState
-	window   *mygo.Window
-	controls sync.Mutex
-	settings settingsPanel
-	album    photoAlbum
-	music    musicPanel
+	state                      panelState
+	window                     *mygo.Window
+	controls                   sync.Mutex
+	volumeRead                 sync.Mutex
+	quickOpen                  bool
+	brightnessDrag, volumeDrag quickSlider
+	settings                   settingsPanel
+	album                      photoAlbum
+	music                      musicPanel
 }
 
 var panel = voicePanel{
@@ -82,15 +86,7 @@ func (p *voicePanel) speaking(ctx context.Context, clause string) {
 }
 
 func (p *voicePanel) refresh(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	output, err := exec.CommandContext(ctx, "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@").Output()
-	volume := -1
-	if fields := strings.Fields(string(output)); err == nil && len(fields) >= 2 {
-		if v, e := strconv.ParseFloat(fields[1], 64); e == nil {
-			volume = int(math.Round(v * 100))
-		}
-	}
+	p.refreshVolume(ctx)
 	var hint struct {
 		Brightness *int `json:"brightness"`
 	}
@@ -100,11 +96,37 @@ func (p *voicePanel) refresh(ctx context.Context) {
 	if hint.Brightness != nil {
 		brightness = *hint.Brightness
 	}
+	p.change(func(s *panelState) { s.brightness = brightness })
+}
+
+func (p *voicePanel) refreshVolume(ctx context.Context) {
+	p.volumeRead.Lock()
+	defer p.volumeRead.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@").Output()
+	volume := -1
+	if fields := strings.Fields(string(output)); err == nil && len(fields) >= 2 {
+		if v, e := strconv.ParseFloat(fields[1], 64); e == nil {
+			volume = int(math.Round(v * 100))
+		}
+	}
+	if volume < 0 {
+		return
+	}
+	muted := strings.Contains(string(output), "MUTED")
+	show := false
 	p.change(func(s *panelState) {
+		show = s.volume >= 0 && (s.volume != volume || s.muted != muted)
+		if show {
+			s.volumeUntil = time.Now().Add(2 * time.Second)
+		}
 		s.volume = volume
-		s.muted = strings.Contains(string(output), "MUTED")
-		s.brightness = brightness
+		s.muted = muted
 	})
+	if show {
+		time.AfterFunc(2*time.Second, p.invalidate)
+	}
 }
 
 func (p *voicePanel) adjust(action string, step int) {
@@ -122,20 +144,19 @@ func (p *voicePanel) adjust(action string, step int) {
 			level := p.state.brightness
 			p.Unlock()
 			if level < 0 {
-				level = 100
-				if raw, e := os.ReadFile("/sys/class/backlight/backlight/brightness"); e == nil {
-					if hw, e := strconv.Atoi(strings.TrimSpace(string(raw))); e == nil {
-						level = max(0, min(100, (hw-1400)*100/(4095-1400)))
-					}
-				}
+				level = hardwareBrightness()
 			}
 			err = updateScreen("brightness", strconv.Itoa(max(0, min(100, level+step))))
 		case "auto":
 			err = updateScreen("brightness", "auto")
+		case "brightness-set":
+			err = updateScreen("brightness", strconv.Itoa(step))
+		case "volume-set":
+			err = exec.CommandContext(ctx, "wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", fmt.Sprintf("%d%%", step)).Run()
 		case "volume":
-			amount := "10%+"
+			amount := fmt.Sprintf("%d%%+", step)
 			if step < 0 {
-				amount = "10%-"
+				amount = fmt.Sprintf("%d%%-", -step)
 			}
 			err = exec.CommandContext(ctx, "wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", amount).Run()
 		}
@@ -193,7 +214,7 @@ func (p *voicePanel) view(c *ui.Context) {
 	w, h := c.Size()
 	pad := max(float32(22), min(w*.045, 60))
 	clockSize := max(float32(55), min(h*.185, 148))
-	contentHeight := max(160, h-2*pad-140)
+	contentHeight := max(160, h-2*pad-63)
 	if s.microphone.muted() {
 		contentHeight -= 71
 	}
@@ -215,7 +236,10 @@ func (p *voicePanel) view(c *ui.Context) {
 	ui.Column(c).Fill().Padding(pad).Gap(15).Background(background).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(13).Children(func() {
 			ui.Spacer(c)
-			deviceStatusBar(c, s)
+			if deviceStatusBar(c, s) {
+				p.quickOpen = !p.quickOpen
+				p.invalidate()
+			}
 			if iconButton(c, "settings", "设置", "settings", 48, false) {
 				p.settings.tab = "wifi"
 				p.settings.run(p, "", nil)
@@ -286,7 +310,6 @@ func (p *voicePanel) view(c *ui.Context) {
 				p.album.view(c, slide, rightWidth, contentHeight, p.invalidate)
 			}
 		})
-		p.compactControls(c, s, false)
 	})
 }
 
@@ -347,7 +370,7 @@ func (p *voicePanel) controlPill(c *ui.Context, action, name, icon, value string
 func runDisplay(ctx context.Context, stop context.CancelFunc) {
 	done := make(chan struct{})
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{Title: "语音助手", Width: 1280, Height: 800, FullScreen: true, Content: ui.View(panel.view)})
+		win := mygo.NewWindow(mygo.WindowOptions{Title: "语音助手", Width: 1280, Height: 800, FullScreen: true, Content: ui.View(panel.display)})
 		panel.Lock()
 		panel.window = win
 		panel.Unlock()
@@ -356,6 +379,8 @@ func runDisplay(ctx context.Context, stop context.CancelFunc) {
 		go panel.music.run(ctx, win.Invalidate)
 		go refreshWeather(ctx)
 		go pollDeviceStatus(ctx)
+		go panel.watchVolume(ctx)
+		panel.watchVolumeKeys(ctx)
 		go func() {
 			var lastMinute int64 = -1
 			ticker := time.NewTicker(5 * time.Second)

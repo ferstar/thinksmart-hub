@@ -130,12 +130,13 @@ func volumeLabel(state panelState) string {
 	return volume
 }
 
-func deviceStatusBar(c *ui.Context, state panelState) {
+func deviceStatusBar(c *ui.Context, state panelState) bool {
 	mic := map[micStatus]string{micUnknown: "状态未知", micReady: "可用", micPhysicalMute: "实体静音", micSoftwareMute: "软件静音"}[state.microphone]
 	asr, asrLabel := "LAN", "局域网识别优先"
 	if currentVoiceSettings().ASR == "local" {
 		asr, asrLabel = "本地", "仅本地识别"
 	}
+	open := false
 	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
 		for _, item := range []struct {
 			icon, text string
@@ -153,14 +154,23 @@ func deviceStatusBar(c *ui.Context, state panelState) {
 			}
 			ui.Icon(c, controlIcons[icon]).FontSize(19).TextColor(color).Label(item.text).Tooltip(item.text)
 		}
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, controlIcons["volume"]).FontSize(18).TextColor(mutedInk)
-			label(c, volumeLabel(state), 17, ink)
-		})
 		ui.Row(c).Height(28).PaddingX(10).Radius(14).Background(controlSurface).AlignItems(ui.Center).Tooltip(asrLabel).Children(func() {
 			label(c, asr, 14, mint).Label(asrLabel)
 		})
+		button := ui.ButtonBase(c.Key("quick-controls")).Height(48).Width(115).Radius(24).Label("亮度与音量")
+		if button.Pressed() || button.Hovered() {
+			button.Background(controlSurface)
+		}
+		button.Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
+				ui.Icon(c, controlIcons["sun"]).FontSize(18).TextColor(mutedInk)
+				ui.Icon(c, controlIcons["volume"]).FontSize(18).TextColor(mutedInk)
+				label(c, volumeLabel(state), 17, ink)
+			})
+		})
+		open = button.Clicked()
 	})
+	return open
 }
 
 func phaseBadge(c *ui.Context, phase, status string) {
