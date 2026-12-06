@@ -55,6 +55,10 @@ func startWebAdmin(ctx context.Context, store *reminderStore) {
 			http.Error(w, "需要登录", 401)
 			return
 		}
+		if r.URL.Path == "/album-photo" && (r.Method == "GET" || r.Method == "HEAD") {
+			serveAlbumPhoto(w, r, pictures)
+			return
+		}
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
@@ -105,13 +109,7 @@ func startWebAdmin(ctx context.Context, store *reminderStore) {
 			case "upload":
 				err = saveAlbumUpload(r, pictures)
 			case "photo-delete":
-				err = errors.New("照片不存在")
-				for _, photo := range photoFiles(pictures) {
-					if photo.name == value("name") {
-						err = os.Remove(filepath.Join(pictures, photo.name))
-						break
-					}
-				}
+				err = deleteAlbumPhoto(pictures, value("name"))
 			case "memory":
 				var current []byte
 				current, err = readSmall(memory, 65536)
@@ -198,7 +196,7 @@ func replaceMemory(path, text string) error {
 }
 
 func saveAlbumUpload(r *http.Request, dir string) error {
-	file, _, err := r.FormFile("photo")
+	file, header, err := r.FormFile("photo")
 	if err != nil {
 		return errors.New("请选择照片")
 	}
@@ -216,8 +214,12 @@ func saveAlbumUpload(r *http.Request, dir string) error {
 	if ext == "" {
 		return errors.New("仅支持 JPEG、PNG 和 WebP")
 	}
+	originalExt := filepath.Ext(strings.ReplaceAll(header.Filename, "\\", "/"))
+	if strings.EqualFold(originalExt, ext) || (format == "jpeg" && strings.EqualFold(originalExt, ".jpeg")) {
+		ext = originalExt
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	return replaceMemory(filepath.Join(dir, "上传-"+randomID(8)+ext), string(data))
+	return writeAlbumPhoto(dir, albumUploadStem(header.Filename), ext, data)
 }

@@ -16,6 +16,7 @@ textarea{width:100%;resize:vertical}button{background:#a2ebc3;color:#10241f;font
 button:active{transform:translateY(2px);background:#7ad2a3}
 ul{padding:0;list-style:none}li{display:flex;align-items:center;justify-content:space-between;gap:.8rem;border-top:1px solid #446359;overflow-wrap:anywhere}
 .notice{margin:0 0 .7rem;color:#a2ebc3}
+#album ~ ul a{color:#a2ebc3;padding-block:.55rem}
 </style>
 <header><h1>ThinkSmart · 设备管理</h1>{{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}</header>
 <main>
@@ -35,7 +36,7 @@ ul{padding:0;list-style:none}li{display:flex;align-items:center;justify-content:
 <section><h2 id="album">相册</h2>
 <form method="post" enctype="multipart/form-data" aria-labelledby="album"><input type="hidden" name="action" value="upload"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <label for="photo">选择照片（最多 8 MB）</label><input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" required><button>上传照片</button></form>
-<ul>{{range .Photos}}<li><span>{{.}}</span>
+<ul>{{range .Photos}}<li><a href="/album-photo?name={{.}}" aria-label="预览 {{.}}">{{.}}</a>
 <form method="post"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="photo-delete"><input type="hidden" name="name" value="{{.}}"><button aria-label="删除照片">删除</button></form></li>{{else}}<li>暂无照片</li>{{end}}</ul></section>
 <section><h2 id="memory">长期记忆</h2>
 <form method="post" aria-labelledby="memory"><input type="hidden" name="action" value="memory"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="version" value="{{.Version}}">
