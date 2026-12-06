@@ -1,6 +1,10 @@
 package main
 
-import "github.com/egoist/mygo/ui"
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
 
 var controlIcons = makeControlIcons()
 
@@ -21,6 +25,9 @@ func makeControlIcons() map[string]*ui.SVG {
 		"power":      `<path d="M12 3v9M7 6a8 8 0 1 0 10 0"/>`,
 		"delete":     `<path d="M3 12l6-7h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9zm9-3 5 6m0-6-5 6"/>`,
 		"mic":        `<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3"/>`,
+		"mic-off":    `<path d="M9 9V6a3 3 0 0 1 6 0v5M5 11v1a7 7 0 0 0 12 5m-5 2v3M3 3l18 18"/>`,
+		"asr":        `<path d="M3 12h2m3-4v8m4-12v16m4-12v8m3-4h2"/>`,
+		"expand":     `<path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>`,
 		"stop":       `<rect x="6" y="6" width="12" height="12" rx="2"/>`,
 		"pause":      `<path d="M9 5v14m6-14v14"/>`,
 		"play":       `<path d="m8 5 11 7-11 7z"/>`,
@@ -41,10 +48,10 @@ func makeControlIcons() map[string]*ui.SVG {
 }
 
 func touch(c *ui.Context, id, title string, width float32, glyph ...string) bool {
-	button := ui.ButtonBase(c.Key(id)).Width(width).Height(58).Radius(21)
+	button := ui.ButtonBase(c.Key(id)).Width(width).Height(58).Radius(15)
 	pressed := button.Pressed()
 	for _, finger := range button.Touches() {
-		if (finger.Phase == ui.TouchBegan || finger.Phase == ui.TouchMoved) &&
+		if (finger.Phase == ui.TouchBegan || finger.Phase == ui.TouchMoved || finger.Phase == ui.TouchStationary) &&
 			finger.X >= 0 && finger.X < width && finger.Y >= 0 && finger.Y < 58 {
 			pressed = true
 		}
@@ -63,6 +70,7 @@ func touch(c *ui.Context, id, title string, width float32, glyph ...string) bool
 		button.Background(surface).Border(1, ui.Hex("#5c7c6e")).
 			Shadow(0, 2, 4, 0, ui.RGBA(0, 0, 0, .30))
 	}
+	depth = button.AnimateTo("press-depth", depth, ui.Animation{Duration: 90 * time.Millisecond})
 	button.Role(ui.RoleButton).Label(title).Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Translate(0, depth).Children(func() {
 			if len(glyph) > 0 {

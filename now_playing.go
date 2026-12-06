@@ -319,9 +319,13 @@ func renderMusicLyrics(c *ui.Context, status musicStatus) {
 }
 
 func (m *musicPanel) view(c *ui.Context, status musicStatus, art *ui.Bitmap, notice string, width, height float32) {
-	ui.Column(c).Width(width).Height(height).Padding(20).Gap(12).Radius(24).Background(surface).Children(func() {
+	ui.Column(c).Width(width).Height(height).Padding(20).Gap(9).Radius(24).
+		Background(surface).Border(1, ui.Hex("#39574c")).Children(func() {
 		title := map[string]string{"playing": "正在播放", "paused": "音乐已暂停", "loading": "正在加载音乐"}[status.State]
-		label(c, title, 18, mint)
+		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, controlIcons["music"]).FontSize(18).TextColor(mint)
+			label(c, title, 17, mint)
+		})
 		artSize := max(float32(56), min(125, height*.24))
 		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
 			if art != nil {

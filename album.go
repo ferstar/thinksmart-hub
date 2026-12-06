@@ -177,26 +177,29 @@ func (a *photoAlbum) showPhoto(bitmap *ui.Bitmap, invalidate func()) {
 func (a *photoAlbum) view(c *ui.Context, slide albumSlide, width, height float32, invalidate func()) {
 	photoWidth, photoHeight := ui.ImageSize(slide.bitmap)
 	frameHeight := min(height-66, width*photoHeight/photoWidth)
-	panelWidth := max(width, 310)
+	panelWidth := max(width, 435)
 	ui.Column(c).Width(panelWidth).Height(height).Gap(8).Justify(ui.Center).Children(func() {
 		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
 			ui.Image(c.Key("album-photo"), slide.bitmap).Width(width).Height(frameHeight).
 				Fit(ui.Contain).Radius(16).OnClick(func() { a.showPhoto(slide.bitmap, invalidate) })
 		})
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			label(c, fmt.Sprintf("相册  %d / %d", slide.index, slide.total), 19, mutedInk)
+			label(c, fmt.Sprintf("相册  %d / %d", slide.index, slide.total), 17, mutedInk)
 			ui.Spacer(c)
 			if slide.total > 1 {
-				title := "暂停"
+				title, icon := "暂停", "pause"
 				if slide.paused {
-					title = "继续"
+					title, icon = "继续", "play"
 				}
-				if touch(c, "album-toggle", title, 86) {
+				if touch(c, "album-toggle", title, 92, icon) {
 					a.send("toggle")
 				}
-				if touch(c, "album-next", "下一张", 104) {
+				if touch(c, "album-next", "下一张", 104, "right") {
 					a.send("next")
 				}
+			}
+			if touch(c, "album-expand", "全屏", 94, "expand") {
+				a.showPhoto(slide.bitmap, invalidate)
 			}
 		})
 	})

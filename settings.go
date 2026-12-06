@@ -85,6 +85,7 @@ func (s *settingsPanel) view(c *ui.Context, p *voicePanel, panel panelState) {
 				}
 			}
 		})
+		micBanner(c, panel.microphone)
 		ui.Column(c).FillWidth().Grow(1).Gap(9).Children(func() {
 			switch {
 			case s.target.ssid != "":
@@ -106,7 +107,7 @@ func (s *settingsPanel) view(c *ui.Context, p *voicePanel, panel panelState) {
 func settingsRow(c *ui.Context, title, detail string, controls func()) {
 	ui.Row(c).FillWidth().Height(59).PaddingX(12).Radius(14).Background(ui.Hex("#142d26")).AlignItems(ui.Center).Gap(14).Children(func() {
 		ui.Column(c).Grow(1).Gap(0).Children(func() {
-			label(c, title, 23, ink).FillWidth().MaxLines(1)
+			label(c, title, 21, ink).Bold().FillWidth().MaxLines(1)
 			if detail != "" {
 				label(c, detail, 16, mutedInk).FillWidth().MaxLines(1)
 			}

@@ -18,6 +18,8 @@ import (
 )
 
 type panelState struct {
+	wifi, bluetooth             string
+	microphone                  micStatus
 	alarm, weather              string
 	progress                    string
 	phase, heard, reply, notice string
@@ -166,6 +168,7 @@ func (p *voicePanel) view(c *ui.Context) {
 	if s.alarm != "" {
 		ui.Column(c).Fill().Padding(60).Gap(24).AlignItems(ui.Center).Justify(ui.Center).
 			Background(ui.Hex("#10241f")).Children(func() {
+			micBanner(c, s.microphone)
 			label(c, "提醒时间到了", 32, mint)
 			label(c, s.alarm, 48, ink).FillWidth().MaxLines(5)
 			if touch(c, "dismiss-reminder", "关闭", 160, "stop") {
@@ -187,7 +190,10 @@ func (p *voicePanel) view(c *ui.Context) {
 	w, h := c.Size()
 	pad := max(float32(22), min(w*.045, 60))
 	clockSize := max(float32(50), min(h*.14, 112))
-	contentHeight := max(160, h-2*pad-164)
+	contentHeight := max(160, h-2*pad-199)
+	if s.microphone.muted() {
+		contentHeight -= 71
+	}
 	p.music.Lock()
 	music, art, musicNotice := p.music.status, p.music.art, p.music.notice
 	p.music.Unlock()
@@ -195,7 +201,7 @@ func (p *voicePanel) view(c *ui.Context) {
 	slide := p.album.slide
 	fullscreen := p.album.fullscreen
 	p.album.Unlock()
-	if music.active() && fullscreen != nil {
+	if (music.active() || s.microphone.muted()) && fullscreen != nil {
 		p.album.showPhoto(nil, p.invalidate)
 	} else if fullscreen != nil {
 		ui.Image(c.Key("album-fullscreen"), fullscreen).Width(w).Height(h).
@@ -205,20 +211,21 @@ func (p *voicePanel) view(c *ui.Context) {
 	}
 	ui.Column(c).Fill().Padding(pad).Gap(15).Background(ui.Hex("#10241f")).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(13).Children(func() {
-			ui.Box(c).Width(12).Height(12).Radius(6).Background(mint)
-			label(c, "语音助手", 26, ink).Bold()
+			label(c, "语音助手", 24, ink).Bold()
 			ui.Spacer(c)
 			status := states[s.phase]
 			if s.progress != "" {
 				status = s.progress
 			}
-			label(c, status, 24, mint)
+			phaseBadge(c, s.phase, status)
 			if touch(c, "settings", "设置", 110, "settings") {
 				p.settings.tab = "wifi"
 				p.settings.run(p, "", nil)
 				p.invalidate()
 			}
 		})
+		deviceStatusBar(c, s)
+		micBanner(c, s.microphone)
 		ui.Row(c).FillWidth().Grow(1).Gap(24).Children(func() {
 			ui.Column(c).Grow(1).Height(contentHeight).Gap(12).Children(func() {
 				ui.Column(c).Gap(0).Children(func() {
@@ -228,12 +235,15 @@ func (p *voicePanel) view(c *ui.Context) {
 						label(c, s.weather, 20, mutedInk).MaxLines(1)
 					}
 				})
-				ui.Column(c).FillWidth().Grow(1).Gap(10).Justify(ui.Center).Children(func() {
+				ui.Column(c).FillWidth().Grow(1).Gap(10).Padding(18).Radius(18).Background(ui.Hex("#152c26")).Justify(ui.Center).Children(func() {
 					if s.heard != "" {
-						label(c, "你 · "+s.heard, 24, mutedInk).FillWidth().MaxLines(2)
+						label(c, "你说", 16, mint)
+						label(c, s.heard, 23, mutedInk).FillWidth().MaxLines(2)
 					}
 					if s.reply != "" {
-						label(c, s.reply, 32, ink).FillWidth().MaxLines(4)
+						label(c, s.reply, 28, ink).FillWidth().MaxLines(3)
+					} else if s.microphone.muted() {
+						label(c, "解除静音后即可说话", 25, alertInk)
 					} else if s.phase == "idle" {
 						label(c, "说「你好渣渣辉」或点「说话」", 28, ink).FillWidth().MaxLines(2)
 					}
@@ -246,6 +256,9 @@ func (p *voicePanel) view(c *ui.Context) {
 						action      voiceAction
 						title, icon string
 					}{{manualSpeak, "说话", "mic"}, {manualAbort, "打断", "pause"}, {manualEnd, "结束", "stop"}} {
+						if control.action == manualSpeak && s.microphone.muted() {
+							continue
+						}
 						if touch(c, string(control.action), control.title, 106, control.icon) && s.phase != "starting" {
 							select {
 							case voiceActions <- control.action:
@@ -329,6 +342,7 @@ func runDisplay(ctx context.Context, stop context.CancelFunc) {
 		go panel.album.run(ctx, win.Invalidate)
 		go panel.music.run(ctx, win.Invalidate)
 		go refreshWeather(ctx)
+		go pollDeviceStatus(ctx)
 		go func() {
 			var lastMinute int64 = -1
 			ticker := time.NewTicker(5 * time.Second)
