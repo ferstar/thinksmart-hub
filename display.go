@@ -304,7 +304,7 @@ func (p *voicePanel) view(s panelState, w, h float32) {
 					case s.speaker.HiFi:
 						label("蓝牙直通中 · 点「说话」使用语音", 22, mutedInk).Style(style.Width(style.Fill), style.MaxLines(1))
 					case !s.microphone.muted():
-						label("说「你好渣渣辉」唤醒", 22, mutedInk).Style(style.Width(style.Fill), style.MaxLines(1))
+						label("说「小智小智」唤醒", 22, mutedInk).Style(style.Width(style.Fill), style.MaxLines(1))
 					}
 					if s.notice != "" {
 						label(s.notice, 18, mutedInk)
