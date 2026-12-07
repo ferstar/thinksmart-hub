@@ -140,9 +140,14 @@ func deviceStatusBar(c *ui.Context, state panelState) bool {
 	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
 		if state.speaker.Phone != "" {
 			text := "蓝牙音箱 · " + state.speaker.Phone
+			title := "音箱已连接"
+			if state.speaker.HiFi {
+				title = "蓝牙 Hi-Fi"
+				text += " · 直通模式，点说话切回语音"
+			}
 			ui.Row(c).Height(28).PaddingX(9).Gap(5).Radius(14).Background(controlSurface).AlignItems(ui.Center).Tooltip(text).Children(func() {
 				ui.Icon(c, controlIcons["bt"]).FontSize(16).TextColor(mint)
-				label(c, "音箱已连接", 14, mint).Label(text)
+				label(c, title, 14, mint).Label(text)
 			})
 		}
 		for _, item := range []struct {

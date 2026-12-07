@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -15,17 +16,22 @@ import (
 )
 
 const speakerHelper = "/usr/local/libexec/dim-bt-helper.py"
+const hardwareSpeaker = "alsa_output.platform-c051000.sound-card.HiFi__Speaker__sink"
+const hifiCooldown = 20 * time.Second
 
 type speakerStatus struct {
 	Name, Phone        string
 	Available, Powered bool
 	Seconds            int
+	HiFi               bool
 }
 
 type speakerDevice struct {
 	Address, Name        string
 	Connected, Streaming bool
 	AudioSource          bool `json:"audio_source"`
+	Transport            string
+	Volume               *int
 }
 
 type speakerReport struct {
@@ -43,16 +49,20 @@ type bluetoothSpeaker struct {
 var btSpeaker bluetoothSpeaker
 
 func (s *bluetoothSpeaker) window(open bool) error {
+	seconds := 0
+	if open {
+		seconds = 180
+	}
+	return s.send(map[string]any{"cmd": "window", "seconds": seconds})
+}
+
+func (s *bluetoothSpeaker) send(command map[string]any) error {
 	s.Lock()
 	defer s.Unlock()
 	if s.input == nil {
 		return errors.New("Bluetooth pairing helper unavailable")
 	}
-	seconds := 0
-	if open {
-		seconds = 180
-	}
-	return json.NewEncoder(s.input).Encode(map[string]any{"cmd": "window", "seconds": seconds})
+	return json.NewEncoder(s.input).Encode(command)
 }
 
 func (s *bluetoothSpeaker) run(ctx context.Context, p *voicePanel) {
@@ -130,7 +140,9 @@ func (s *bluetoothSpeaker) serve(ctx context.Context, p *voicePanel) error {
 		}
 	}()
 	var current speakerReport
-	var route string
+	var route, target string
+	var activity speakerActivity
+	var volumes bluetoothVolume
 	var stopRoute context.CancelFunc
 	var routeDone <-chan error
 	defer func() {
@@ -138,7 +150,7 @@ func (s *bluetoothSpeaker) serve(ctx context.Context, p *voicePanel) error {
 			stopRoute()
 		}
 	}()
-	ticker := time.NewTicker(700 * time.Millisecond)
+	ticker := time.NewTicker(350 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
@@ -157,7 +169,7 @@ func (s *bluetoothSpeaker) serve(ctx context.Context, p *voicePanel) error {
 					status.Phone = device.Name
 				}
 			}
-			p.change(func(state *panelState) { state.speaker = status })
+			p.change(func(state *panelState) { status.HiFi = state.speaker.HiFi; state.speaker = status })
 		case err := <-routeDone:
 			if err != nil && ctx.Err() == nil {
 				log.Printf("[bt-speaker] route ended: %v", err)
@@ -165,36 +177,40 @@ func (s *bluetoothSpeaker) serve(ctx context.Context, p *voicePanel) error {
 			if stopRoute != nil {
 				stopRoute()
 			}
-			stopRoute, routeDone, route = nil, nil, ""
+			stopRoute, routeDone, route, target = nil, nil, "", ""
 		case <-ticker.C:
-			address := ""
-			for _, device := range current.Devices {
-				if device.Connected && device.Streaming {
-					address = device.Address
-					break
+			device := activity.update(current.Devices, time.Now())
+			p.Lock()
+			state := p.state
+			p.Unlock()
+			s.syncVolume(ctx, p, device, &volumes, state.volume)
+			hifi := activity.address != "" && state.phase == "idle" && !state.voiceAudioBusy && state.alarm == ""
+			desired := sink()
+			if hifi {
+				desired = hardwareSpeaker
+			}
+			source := ""
+			if device.Streaming {
+				source = route
+				if source == "" || !strings.HasPrefix(source, "bluez_input."+strings.ReplaceAll(device.Address, ":", "_")+".") {
+					source = phoneSource(ctx, device.Address)
 				}
 			}
-			if address == "" {
-				if stopRoute != nil {
-					stopRoute()
-					stopRoute, routeDone, route = nil, nil, ""
-				}
-				continue
-			}
-			source := phoneSource(ctx, address)
-			if source == route {
+			p.change(func(state *panelState) { state.speaker.HiFi = hifi && (source != "" || !device.Streaming) })
+			if source == route && (source == "" || desired == target) {
 				continue
 			}
 			if stopRoute != nil {
 				stopRoute()
-				stopRoute, routeDone, route = nil, nil, ""
+				<-routeDone
+				stopRoute, routeDone, route, target = nil, nil, "", ""
 			}
 			if source != "" {
 				routeCtx, cancel := context.WithCancel(ctx)
 				stopRoute = cancel
 				done := make(chan error, 1)
-				routeDone, route = done, source
-				go func() { done <- routePhoneAudio(routeCtx, source) }()
+				routeDone, route, target = done, source, desired
+				go func() { done <- routePhoneAudio(routeCtx, source, desired) }()
 			}
 		}
 	}
@@ -220,11 +236,78 @@ func phoneSource(ctx context.Context, address string) string {
 	return ""
 }
 
-func routePhoneAudio(ctx context.Context, source string) error {
-	log.Printf("[bt-speaker] routing %s to %s", source, sink())
-	command := exec.CommandContext(ctx, "pw-loopback", "--name", "dim-bt-speaker", "--latency", "40", "--capture", source, "--playback", sink(),
+func routePhoneAudio(ctx context.Context, source, target string) error {
+	log.Printf("[bt-speaker] routing %s to %s", source, target)
+	command := exec.CommandContext(ctx, "pw-loopback", "--name", "dim-bt-speaker", "--latency", "40", "--capture", source, "--playback", target,
 		"--capture-props", "{ node.dont-reconnect = true node.dont-move = true }",
 		"--playback-props", "{ node.dont-reconnect = true node.dont-move = true }")
 	command.Stderr = os.Stderr
 	return command.Run()
+}
+
+type speakerActivity struct {
+	address string
+	last    time.Time
+}
+
+func (a *speakerActivity) update(devices []speakerDevice, now time.Time) speakerDevice {
+	var connected, previous speakerDevice
+	for _, device := range devices {
+		if !device.Connected {
+			continue
+		}
+		if device.Streaming {
+			a.address, a.last = device.Address, now
+			return device
+		}
+		if device.Address == a.address {
+			previous = device
+		}
+		if connected.Transport == "" && device.Volume != nil {
+			connected = device
+		}
+	}
+	if previous.Address != "" && now.Sub(a.last) < hifiCooldown {
+		return previous
+	}
+	a.address = ""
+	return connected
+}
+
+type bluetoothVolume struct {
+	transport     string
+	remote, local int
+	ackUntil      time.Time
+}
+
+func (s *bluetoothSpeaker) syncVolume(ctx context.Context, p *voicePanel, device speakerDevice, volume *bluetoothVolume, local int) {
+	if device.Transport == "" || device.Volume == nil || *device.Volume < 0 || *device.Volume > 127 || local < 0 {
+		*volume = bluetoothVolume{}
+		return
+	}
+	remote := *device.Volume
+	if volume.transport == device.Transport && volume.local == local && time.Now().Before(volume.ackUntil) {
+		volume.remote = remote
+		return
+	}
+	if volume.transport == device.Transport && remote != volume.remote {
+		percent := (remote*100 + 63) / 127
+		query, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		err := exec.CommandContext(query, "wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", fmt.Sprintf("%d%%", percent)).Run()
+		cancel()
+		if err == nil {
+			p.refreshVolume(ctx)
+			*volume = bluetoothVolume{transport: device.Transport, remote: remote, local: percent}
+		}
+		return
+	}
+	if volume.transport != device.Transport || volume.local != local {
+		next := (min(local, 100)*127 + 50) / 100
+		if next != remote {
+			if err := s.send(map[string]any{"cmd": "volume", "transport": device.Transport, "volume": next}); err != nil {
+				return
+			}
+		}
+		*volume = bluetoothVolume{transport: device.Transport, remote: remote, local: local, ackUntil: time.Now().Add(900 * time.Millisecond)}
+	}
 }

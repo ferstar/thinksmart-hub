@@ -18,6 +18,7 @@ import (
 )
 
 type panelState struct {
+	voiceAudioBusy              bool
 	speaker                     speakerStatus
 	wifi, bluetooth             string
 	microphone                  micStatus
@@ -278,6 +279,8 @@ func (p *voicePanel) view(c *ui.Context) {
 						if s.reply != "" {
 							label(c, s.reply, 27, ink).FillWidth().MaxLines(2)
 						}
+					case s.speaker.HiFi:
+						label(c, "蓝牙直通中 · 点「说话」使用语音", 22, mutedInk).FillWidth().MaxLines(1)
 					case !s.microphone.muted():
 						label(c, "说「你好渣渣辉」唤醒", 22, mutedInk).FillWidth().MaxLines(1)
 					}

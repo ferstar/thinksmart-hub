@@ -224,6 +224,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 		}
 		select {
 		case item := <-pending:
+			panel.change(func(state *panelState) { state.voiceAudioBusy = true })
 			holdMusic()
 			screenHint("hold")
 			alert = item.Reminder
@@ -293,6 +294,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			cueTail = time.Now().Add(320 * time.Millisecond)
 			continue
 		case <-done:
+			panel.change(func(state *panelState) { state.voiceAudioBusy = false })
 			returnIdle := turn != nil && (turn.timedOut.Load() || turn.localDone.Load())
 			done = nil
 			turn = nil
@@ -323,6 +325,12 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			}
 			if frame == nil {
 				wake.reset()
+				continue
+			}
+			panel.Lock()
+			hifi := panel.state.speaker.HiFi
+			panel.Unlock()
+			if hifi && !listening {
 				continue
 			}
 			if cueDone != nil || time.Now().Before(cueTail) {
