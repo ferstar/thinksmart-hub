@@ -6,4 +6,6 @@
 
 `idle-blanker-timeout.patch` 使设备的 `/usr/local/bin/idle-blanker.py` 支持 `THINKSMART_IDLE_TIMEOUT`。用户单元 `idle-blanker.service` 通过 `always-awake-blanker.conf` 将默认超时设为 0，继续处理主动熄屏、亮屏和亮度指令。配置文件安装后通过 `systemctl --user daemon-reload` 和重启单元加载。
 
+接近唤醒由 dim-voice-go 直接读取 `/dev/i2c-0` 上的 VCNL4200，运行用户需属于 `i2c` 组。部署前执行 `systemctl --user disable --now vcnl4200-proximity-daemon.service`，再启动新版 dim-voice-go。设置的「语音」页可切换「接近传感器唤醒」；`voice-settings.json` 的 `proximity_threshold` 默认 50，范围 1–65535，修改该字段后重启 dim-voice-go 生效。回退到旧版时先停止新版，再重新启用旧守护进程。
+
 ThinkSmart Weston 的硬件熄屏需要在已应用 timeout 和 poke 补丁的 idle-blanker.py 上应用 `idle-blanker-powerdown.patch`，并将 `idle-blanker-backlight.conf` 放入用户服务的 `idle-blanker.service.d/`。重载用户 systemd 后重启 idle-blanker。熄屏时设置 `bl_power=4` 和 `brightness=0`。触摸、按键或语音唤醒后先恢复亮度再开启背光。

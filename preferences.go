@@ -17,15 +17,20 @@ import (
 )
 
 type voiceSettings struct {
-	Followup int    `json:"followup_seconds"`
-	Silence  int    `json:"silence_ms"`
-	ASR      string `json:"asr"`
-	TTS      string `json:"tts"`
-	Cues     bool   `json:"cues"`
-	Screen   int    `json:"screen_minutes"`
+	Followup           int    `json:"followup_seconds"`
+	Silence            int    `json:"silence_ms"`
+	ASR                string `json:"asr"`
+	TTS                string `json:"tts"`
+	Cues               bool   `json:"cues"`
+	Screen             int    `json:"screen_minutes"`
+	ProximityWake      bool   `json:"proximity_wake"`
+	ProximityThreshold uint16 `json:"proximity_threshold"`
 }
 
-var defaultVoiceSettings = voiceSettings{6, 550, "lan", "xiaoxiao", true, 0}
+var defaultVoiceSettings = voiceSettings{
+	Followup: 6, Silence: 550, ASR: "lan", TTS: "xiaoxiao", Cues: true,
+	ProximityWake: true, ProximityThreshold: 50,
+}
 var liveVoiceSettings atomic.Pointer[voiceSettings]
 var modelRevision atomic.Uint64
 
@@ -88,7 +93,7 @@ func readVoiceSettings() voiceSettings {
 func (s voiceSettings) valid() bool {
 	return slices.Contains(followupChoices, s.Followup) &&
 		slices.Contains(silenceChoices, s.Silence) &&
-		slices.Contains(screenChoices, s.Screen) &&
+		slices.Contains(screenChoices, s.Screen) && s.ProximityThreshold > 0 &&
 		(s.ASR == "lan" || s.ASR == "local") &&
 		(s.TTS == "xiaoxiao" || s.TTS == "yunxi" || s.TTS == "local")
 }

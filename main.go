@@ -342,7 +342,14 @@ func main() {
 		log.Printf("[utilities] %v", err)
 	}
 	if os.Getenv("DIM_DISPLAY") == "1" {
+		proximityDone := make(chan struct{})
+		go func() {
+			defer close(proximityDone)
+			runProximityWake(root)
+		}()
 		runDisplay(root, stop)
+		stop()
+		<-proximityDone
 		return
 	}
 	runVoice(root)

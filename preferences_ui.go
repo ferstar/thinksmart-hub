@@ -57,6 +57,12 @@ func (s *settingsPanel) voiceView(p *voicePanel) {
 		}
 		return fmt.Sprintf("%d 分钟", minutes)
 	}, func(value int) { settings.Screen = value; save() })
+	settingOptions(p, "proximity-wake", "接近传感器唤醒", settings.ProximityWake, []bool{true, false}, func(value bool) string {
+		if value {
+			return "开启"
+		}
+		return "关闭"
+	}, func(value bool) { settings.ProximityWake = value; save() })
 	if s.preferenceNotice != "" {
 		label(s.preferenceNotice, 18, mint)
 	}
