@@ -130,17 +130,26 @@ func (p *voicePanel) runMotion(ctx context.Context) {
 	if path == "" {
 		return
 	}
-	ticker := time.NewTicker(40 * time.Millisecond)
-	defer ticker.Stop()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
 	var filter motionFilter
 	published := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-ticker.C:
+		case now := <-timer.C:
 			settings := currentVoiceSettings()
-			if !settings.AutoRotate && !settings.KnockEnabled {
+			knockEnabled := settings.KnockEnabled && p.knockAvailable(settings.KnockAction)
+			switch {
+			case knockEnabled:
+				timer.Reset(40 * time.Millisecond)
+			case settings.AutoRotate:
+				timer.Reset(150 * time.Millisecond)
+			default:
+				timer.Reset(time.Second)
+			}
+			if !settings.AutoRotate && !knockEnabled {
 				filter = motionFilter{}
 				if published != 0 {
 					published = 0
@@ -162,11 +171,26 @@ func (p *voicePanel) runMotion(ctx context.Context) {
 				p.change(func(s *panelState) { s.rotation = pose })
 				log.Printf("[orientation] %d degrees", pose)
 			}
-			if knock && settings.KnockEnabled {
+			if knock && knockEnabled {
 				p.handleKnock(settings.KnockAction)
 			}
 		}
 	}
+}
+
+func (p *voicePanel) knockAvailable(action string) bool {
+	if action == "screen" {
+		return p.screenOff.Load()
+	}
+	p.music.Lock()
+	state := p.music.status.State
+	p.music.Unlock()
+	return state == "playing" || state == "paused"
+}
+
+func (p *voicePanel) refreshThermal() {
+	thermal := thermalReadout()
+	p.change(func(s *panelState) { s.thermal = thermal })
 }
 
 func (p *voicePanel) handleKnock(action string) {

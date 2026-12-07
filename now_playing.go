@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -133,8 +134,6 @@ func (m *musicPanel) run(ctx context.Context, invalidate func()) {
 		}
 	}()
 	var current musicStatus
-	ticker := time.NewTicker(700 * time.Millisecond)
-	defer ticker.Stop()
 	failures := 0
 	for {
 		next, err := musicCommand(ctx, musicRequest{Command: "status"})
@@ -168,7 +167,7 @@ func (m *musicPanel) run(ctx context.Context, invalidate func()) {
 				}
 			}
 		}
-		if next.active() || current.active() {
+		if (next.active() || current.active()) && !reflect.DeepEqual(next, current) {
 			m.Lock()
 			m.status = next
 			if newCover {
@@ -181,11 +180,17 @@ func (m *musicPanel) run(ctx context.Context, invalidate func()) {
 			invalidate()
 		}
 		current = next
+		interval := 2 * time.Second
+		if current.State == "playing" || current.State == "loading" {
+			interval = 700 * time.Millisecond
+		}
+		timer := time.NewTimer(interval)
 		for waiting := true; waiting; {
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				return
-			case <-ticker.C:
+			case <-timer.C:
 				waiting = false
 			case cover := <-covers:
 				if cover.bitmap != nil {
@@ -216,6 +221,7 @@ func (m *musicPanel) run(ctx context.Context, invalidate func()) {
 				waiting = false
 			}
 		}
+		timer.Stop()
 	}
 }
 

@@ -82,6 +82,9 @@ func (s *settingsPanel) view(p *voicePanel, panel panelState, w float32) {
 					}
 					s.tab, s.page, s.target, s.password = tab.id, 0, wifiNetwork{}, ""
 					s.preferenceNotice = ""
+					if tab.id == "hardware" {
+						go p.refreshThermal()
+					}
 					p.invalidate()
 				}
 				if w < 1000 {

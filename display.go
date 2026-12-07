@@ -41,6 +41,10 @@ type voicePanel struct {
 	state                      panelState
 	viewRevision               *ui.Signal[uint64]
 	viewContext                *ui.Context
+	redrawQueued               bool
+	screenOff                  atomic.Bool
+	homeVisible                atomic.Bool
+	thermalVisible             atomic.Bool
 	dragging                   bool
 	nightHoldUntil             atomic.Int64
 	layoutWidth                float32
@@ -346,14 +350,20 @@ func sendVoiceAction(action voiceAction) {
 func (p *voicePanel) invalidate() {
 	p.Lock()
 	viewContext := p.viewContext
-	p.Unlock()
-	if viewContext != nil {
-		viewContext.Post(func() {
-			if !p.dragging {
-				p.viewRevision.Set(p.viewRevision.Peek() + 1)
-			}
-		})
+	if viewContext == nil || p.redrawQueued || p.screenOff.Load() {
+		p.Unlock()
+		return
 	}
+	p.redrawQueued = true
+	p.Unlock()
+	viewContext.Post(func() {
+		p.Lock()
+		p.redrawQueued = false
+		p.Unlock()
+		if !p.dragging && !p.screenOff.Load() {
+			p.viewRevision.Set(p.viewRevision.Peek() + 1)
+		}
+	})
 }
 
 func (p *voicePanel) deviceControls(s panelState) {
@@ -400,8 +410,12 @@ func runDisplay(ctx context.Context, stop context.CancelFunc) {
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{Title: "语音助手", Width: 1280, Height: 800, FullScreen: true, Content: ui.View(panel.display)})
 		go func() { defer close(done); runVoice(ctx); mygo.App.Quit() }()
-		go panel.album.run(ctx, panel.invalidate)
-		go panel.music.run(ctx, panel.invalidate)
+		go panel.album.run(ctx, &panel)
+		go panel.music.run(ctx, func() {
+			if panel.homeVisible.Load() {
+				panel.invalidate()
+			}
+		})
 		go refreshWeather(ctx)
 		go panel.runMotion(ctx)
 		go pollDeviceStatus(ctx)
@@ -415,8 +429,9 @@ func runDisplay(ctx context.Context, stop context.CancelFunc) {
 			for {
 				panel.refresh(ctx)
 				panel.refreshCast(ctx)
-				thermal := thermalReadout()
-				panel.change(func(s *panelState) { s.thermal = thermal })
+				if panel.thermalVisible.Load() && !panel.screenOff.Load() {
+					panel.refreshThermal()
+				}
 				if minute := time.Now().Unix() / 60; minute != lastMinute {
 					lastMinute = minute
 					panel.invalidate()

@@ -45,26 +45,32 @@ func (p *voicePanel) runNightClock(ctx context.Context) {
 		}
 	}()
 
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-ticker.C:
+		case now := <-timer.C:
 			settings := currentVoiceSettings()
+			off := p.screenOff.Load()
+			interval := 500 * time.Millisecond
+			if !settings.NightClock || off {
+				interval = time.Second
+			}
+			timer.Reset(interval)
 			p.Lock()
 			state := p.state
 			p.Unlock()
 			idle := state.phase == "idle" && state.alarm == ""
-			if !settings.NightClock || !idle || backlightPoweredDown() || now.UnixNano() < p.nightHoldUntil.Load() {
+			if !settings.NightClock || !idle || off || now.UnixNano() < p.nightHoldUntil.Load() {
 				changeSince = time.Time{}
 				if active {
 					p.setNightClock(false)
 					active = false
 					log.Print("[night clock] exited")
 				}
-				if !settings.NightClock || backlightPoweredDown() {
+				if !settings.NightClock || off {
 					closeALS()
 				}
 				continue

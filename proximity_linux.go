@@ -110,17 +110,22 @@ func runProximityWake(ctx context.Context) {
 	if _, err := os.Stat(proximityDevice); os.IsNotExist(err) {
 		return
 	}
-	ticker := time.NewTicker(proximityPollInterval)
-	defer ticker.Stop()
+	timer := time.NewTimer(0)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
 		}
 
 		settings := currentVoiceSettings()
-		if !settings.ProximityWake || !backlightPoweredDown() {
+		interval := proximityPollInterval
+		if !settings.ProximityWake {
+			interval = time.Second
+		}
+		timer.Reset(interval)
+		if !settings.ProximityWake || !panel.screenOff.Load() {
 			if sensor != nil {
 				sensor.close()
 				sensor = nil

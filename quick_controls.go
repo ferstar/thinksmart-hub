@@ -190,8 +190,14 @@ func (p *voicePanel) display() {
 			w, h = h, w
 		}
 		p.layoutWidth = w
+		night := state.nightClock && state.phase == "idle" && state.alarm == ""
+		home := !night && state.alarm == "" && p.settings.tab == ""
+		if wasHome := p.homeVisible.Swap(home); home && !wasHome {
+			p.album.send("refresh")
+		}
+		p.thermalVisible.Store(!night && state.alarm == "" && p.settings.tab == "hardware")
 		view := func() {
-			if state.nightClock && state.phase == "idle" && state.alarm == "" {
+			if night {
 				p.nightClockView(w, h)
 				return
 			}

@@ -82,7 +82,7 @@ func photoBitmap(path string) *ui.Bitmap {
 	return ui.NewBitmap(source)
 }
 
-func (a *photoAlbum) run(ctx context.Context, invalidate func()) {
+func (a *photoAlbum) run(ctx context.Context, panel *voicePanel) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return
@@ -91,6 +91,8 @@ func (a *photoAlbum) run(ctx context.Context, invalidate func()) {
 	var current photoFile
 	var slide albumSlide
 	rejected := make(map[string]photoFile)
+	cache := make(map[photoFile]*ui.Bitmap)
+	var order []photoFile
 	var changedAt time.Time
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
@@ -101,6 +103,20 @@ func (a *photoAlbum) run(ctx context.Context, invalidate func()) {
 		a.Unlock()
 		if viewingPhoto {
 			changedAt = time.Now()
+		}
+		panel.music.Lock()
+		musicActive := panel.music.status.active()
+		panel.music.Unlock()
+		if panel.screenOff.Load() || !panel.homeVisible.Load() || musicActive {
+			changedAt = time.Now()
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				action = ""
+			case action = <-a.actions:
+			}
+			continue
 		}
 		photos := photoFiles(directory)
 		usable := photos[:0]
@@ -134,7 +150,18 @@ func (a *photoAlbum) run(ctx context.Context, invalidate func()) {
 					break
 				}
 				current = photos[index]
-				slide.bitmap = photoBitmap(filepath.Join(directory, current.name))
+				slide.bitmap = cache[current]
+				if slide.bitmap == nil {
+					slide.bitmap = photoBitmap(filepath.Join(directory, current.name))
+					if slide.bitmap != nil {
+						cache[current] = slide.bitmap
+						order = append(order, current)
+						if len(order) > 3 {
+							delete(cache, order[0])
+							order = order[1:]
+						}
+					}
+				}
 				changedAt = time.Now()
 				if slide.bitmap != nil {
 					break
@@ -149,7 +176,7 @@ func (a *photoAlbum) run(ctx context.Context, invalidate func()) {
 		a.slide = slide
 		a.Unlock()
 		if changed {
-			invalidate()
+			panel.invalidate()
 		}
 		select {
 		case <-ctx.Done():

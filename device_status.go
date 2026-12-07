@@ -39,7 +39,7 @@ func readMicSwitch() (bool, bool) {
 }
 
 func pollDeviceStatus(ctx context.Context) {
-	quick := time.NewTicker(350 * time.Millisecond)
+	quick := time.NewTicker(250 * time.Millisecond)
 	defer quick.Stop()
 	slow := time.NewTicker(5 * time.Second)
 	defer slow.Stop()
@@ -80,12 +80,18 @@ func pollDeviceStatus(ctx context.Context) {
 			state.wifi, state.bluetooth, state.microphone = wifi, bluetooth, microphone
 		})
 	}
+	panel.screenOff.Store(backlightPoweredDown())
 	update()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-quick.C:
+			off := backlightPoweredDown()
+			if panel.screenOff.Swap(off) && !off {
+				panel.album.send("refresh")
+				panel.invalidate()
+			}
 			muted, known := readMicSwitch()
 			if known {
 				panel.change(func(state *panelState) {
