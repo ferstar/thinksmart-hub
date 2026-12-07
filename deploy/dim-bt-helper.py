@@ -6,6 +6,12 @@ from bt_helper import A2DP_SOURCE, DEVICE, Helper
 
 
 class SpeakerHelper(Helper):
+    def setup(self):
+        registered = self.registered
+        super().setup()
+        if self.registered and not registered:
+            print("[bt-speaker] BlueZ default agent ready (NoInputNoOutput)", file=sys.stderr, flush=True)
+
     def open_window(self, seconds):
         if not self.registered:
             self.setup()
