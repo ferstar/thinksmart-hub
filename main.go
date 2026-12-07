@@ -342,6 +342,14 @@ func main() {
 		log.Printf("[utilities] %v", err)
 	}
 	if os.Getenv("DIM_DISPLAY") == "1" {
+		if err := updateScreen("night", "false"); err != nil {
+			log.Printf("[night clock] clear previous state: %v", err)
+		}
+		nightDone := make(chan struct{})
+		go func() {
+			defer close(nightDone)
+			panel.runNightClock(root)
+		}()
 		proximityDone := make(chan struct{})
 		go func() {
 			defer close(proximityDone)
@@ -350,6 +358,7 @@ func main() {
 		runDisplay(root, stop)
 		stop()
 		<-proximityDone
+		<-nightDone
 		return
 	}
 	runVoice(root)

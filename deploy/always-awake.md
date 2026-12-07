@@ -9,3 +9,5 @@
 接近唤醒由 dim-voice-go 直接读取 `/dev/i2c-0` 上的 VCNL4200，运行用户需属于 `i2c` 组。部署前执行 `systemctl --user disable --now vcnl4200-proximity-daemon.service`，再启动新版 dim-voice-go。设置的「语音」页可切换「接近传感器唤醒」；`voice-settings.json` 的 `proximity_threshold` 默认 50，范围 1–65535，修改该字段后重启 dim-voice-go 生效。回退到旧版时先停止新版，再重新启用旧守护进程。
 
 ThinkSmart Weston 的硬件熄屏需要在已应用 timeout 和 poke 补丁的 idle-blanker.py 上应用 `idle-blanker-powerdown.patch`，并将 `idle-blanker-backlight.conf` 放入用户服务的 `idle-blanker.service.d/`。重载用户 systemd 后重启 idle-blanker。熄屏时设置 `bl_power=4` 和 `brightness=0`。触摸、按键或语音唤醒后先恢复亮度再开启背光。
+
+设置的「硬件」页提供自动旋转、机身双击及暗夜时钟，均默认关闭。暗光阈值为 VCNL4200 原始计数，默认 20；熄屏计时继续按用户设置运行。暗夜时钟依赖 `idle-blanker-night-clock.patch`，在硬件背光补丁后应用并重启 idle-blanker。自动旋转只变换 MyGo 面板及其触摸命中坐标，Weston 输出和投屏窗口继续使用固定方向。CPU 温度使用各核心热区中的最高当前读数。

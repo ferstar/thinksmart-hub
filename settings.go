@@ -47,8 +47,7 @@ func (s *settingsPanel) run(p *voicePanel, title string, action func(context.Con
 	}()
 }
 
-func (s *settingsPanel) view(p *voicePanel, panel panelState) {
-	c := ui.Current()
+func (s *settingsPanel) view(p *voicePanel, panel panelState, w float32) {
 	if s.result != nil {
 		select {
 		case result := <-s.result:
@@ -57,7 +56,7 @@ func (s *settingsPanel) view(p *voicePanel, panel panelState) {
 		default:
 		}
 	}
-	w := c.Size().Peek().Width
+	tabWidth := max(float32(90), min(float32(126), w*.1125))
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(max(float32(22), min(w*.045, 60))), style.Gap(10), style.Background(background)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12)).Children(func() {
 			touchAction("settings-back", "返回", 108, "back", func() {
@@ -68,23 +67,28 @@ func (s *settingsPanel) view(p *voicePanel, panel panelState) {
 				}
 				p.invalidate()
 			})
-			label("设置", 32, ink).Style(style.FontWeight(style.Bold))
+			label("设置", 32, ink).Style(style.FontWeight(style.Bold), style.Width(68), style.MaxLines(1))
 			ui.Spacer()
 			for _, tab := range []struct{ id, title, icon string }{
-				{"wifi", "Wi-Fi", "wifi"}, {"bt", "蓝牙", "bt"}, {"voice", "语音", "mic"}, {"model", "模型", "settings"},
+				{"wifi", "Wi-Fi", "wifi"}, {"bt", "蓝牙", "bt"}, {"voice", "语音", "mic"}, {"model", "模型", "settings"}, {"hardware", "硬件", "settings"},
 			} {
 				title := tab.title
-				if tab.id == s.tab {
+				if tab.id == s.tab && w >= 1000 {
 					title = "● " + title
 				}
-				touchAction("settings-"+tab.id, title, 142, tab.icon, func() {
+				selectTab := func() {
 					if tab.id != s.tab && (tab.id == "wifi" || tab.id == "bt") {
 						s.run(p, "", nil)
 					}
 					s.tab, s.page, s.target, s.password = tab.id, 0, wifiNetwork{}, ""
 					s.preferenceNotice = ""
 					p.invalidate()
-				})
+				}
+				if w < 1000 {
+					panelButton("settings-"+tab.id, title, tab.title, tab.icon, tabWidth, 58, tab.id == s.tab, true).OnClick(selectTab)
+				} else {
+					touchAction("settings-"+tab.id, title, tabWidth, tab.icon, selectTab)
+				}
 			}
 		})
 		micBanner(panel.microphone)
@@ -96,6 +100,8 @@ func (s *settingsPanel) view(p *voicePanel, panel panelState) {
 				s.wifiView(p)
 			case s.tab == "voice":
 				s.voiceView(p)
+			case s.tab == "hardware":
+				s.hardwareView(p, panel)
 			case s.tab == "model":
 				s.modelView(p)
 			default:

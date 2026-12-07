@@ -25,11 +25,16 @@ type voiceSettings struct {
 	Screen             int    `json:"screen_minutes"`
 	ProximityWake      bool   `json:"proximity_wake"`
 	ProximityThreshold uint16 `json:"proximity_threshold"`
+	AutoRotate         bool   `json:"auto_rotate"`
+	KnockEnabled       bool   `json:"knock_enabled"`
+	KnockAction        string `json:"knock_action"`
+	NightClock         bool   `json:"night_clock"`
+	NightThreshold     uint16 `json:"night_threshold_raw"`
 }
 
 var defaultVoiceSettings = voiceSettings{
 	Followup: 6, Silence: 550, ASR: "lan", TTS: "xiaoxiao", Cues: true,
-	ProximityWake: true, ProximityThreshold: 50,
+	ProximityWake: true, ProximityThreshold: 50, KnockAction: "toggle", NightThreshold: 20,
 }
 var liveVoiceSettings atomic.Pointer[voiceSettings]
 var modelRevision atomic.Uint64
@@ -93,7 +98,8 @@ func readVoiceSettings() voiceSettings {
 func (s voiceSettings) valid() bool {
 	return slices.Contains(followupChoices, s.Followup) &&
 		slices.Contains(silenceChoices, s.Silence) &&
-		slices.Contains(screenChoices, s.Screen) && s.ProximityThreshold > 0 &&
+		slices.Contains(screenChoices, s.Screen) && s.ProximityThreshold > 0 && s.NightThreshold > 0 &&
+		(s.KnockAction == "toggle" || s.KnockAction == "next" || s.KnockAction == "screen") &&
 		(s.ASR == "lan" || s.ASR == "local") &&
 		(s.TTS == "xiaoxiao" || s.TTS == "yunxi" || s.TTS == "local")
 }

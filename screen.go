@@ -74,6 +74,12 @@ func updateScreen(action, value string) error {
 		state["hold"] = false
 		state["blank_seq"] = seq
 		delete(state, "poke")
+	case "night":
+		if value == "true" {
+			state["night"] = true
+		} else {
+			delete(state, "night")
+		}
 	case "release":
 		if state["hold"] != true {
 			return nil
@@ -127,7 +133,7 @@ func updateScreen(action, value string) error {
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return err
 	}
-	if action == "release" || action == "timeout" {
+	if action == "release" || action == "timeout" || action == "night" {
 		return nil
 	}
 	if socket, err := os.Stat(filepath.Join(filepath.Dir(path), "dim-display")); err == nil && socket.Mode()&os.ModeSocket != 0 {

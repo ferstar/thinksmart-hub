@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -30,6 +31,9 @@ type panelState struct {
 	volume, brightness          int
 	muted                       bool
 	volumeUntil                 time.Time
+	rotation                    int
+	nightClock                  bool
+	thermal                     string
 }
 
 type voicePanel struct {
@@ -38,6 +42,8 @@ type voicePanel struct {
 	viewRevision               *ui.Signal[uint64]
 	viewContext                *ui.Context
 	dragging                   bool
+	nightHoldUntil             atomic.Int64
+	layoutWidth                float32
 	controls                   sync.Mutex
 	volumeRead                 sync.Mutex
 	quickOpen                  bool
@@ -190,11 +196,7 @@ func label(text string, size float32, color style.Color) ui.Element {
 	return ui.Text(text).Style(style.Font("Noto Sans CJK SC"), style.FontSize(size), style.TextColor(color))
 }
 
-func (p *voicePanel) view() {
-	c := ui.Current()
-	p.Lock()
-	s := p.state
-	p.Unlock()
+func (p *voicePanel) view(s panelState, w, h float32) {
 	if s.alarm != "" {
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(60), style.Gap(24), style.Align(style.Center), style.Justify(style.Center), style.Background(background)).Children(func() {
 			micBanner(s.microphone)
@@ -210,14 +212,13 @@ func (p *voicePanel) view() {
 		return
 	}
 	if p.settings.tab != "" {
-		p.settings.view(p, s)
+		p.settings.view(p, s, w)
 		return
 	}
 	now := time.Now()
 	weekdays := [...]string{"日", "一", "二", "三", "四", "五", "六"}
 	states := map[string]string{"starting": "正在准备", "idle": "待机", "listening": "正在聆听", "thinking": "正在思考", "speaking": "正在回答", "followup": "等待续聊"}
-	size := c.Size().Get()
-	w, h := size.Width, size.Height
+	portrait := h > w
 	pad := max(float32(12), min(w*.016, 20))
 	clockSize := max(float32(55), min(h*.205, 162))
 	contentHeight := max(160, h-2*pad-63)
@@ -258,8 +259,20 @@ func (p *voicePanel) view() {
 		if music.active() {
 			rightWidth = (w - 2*pad) * .49
 		}
-		ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.Gap(32)).Children(func() {
-			ui.Column().Style(style.Grow(1), style.Height(contentHeight), style.Gap(12)).Children(func() {
+		heroHeight, mediaHeight := contentHeight, contentHeight
+		direction := style.Horizontal
+		if portrait {
+			direction = style.Vertical
+			heroHeight = min(float32(440), contentHeight*.42)
+			mediaHeight = contentHeight - heroHeight - 32
+			rightWidth = w - 2*pad
+		}
+		ui.Row().Style(style.Direction(direction), style.Width(style.Fill), style.Grow(1), style.Gap(32)).Children(func() {
+			heroWidth := style.Width(style.Auto)
+			if portrait {
+				heroWidth = style.Width(style.Fill)
+			}
+			ui.Column().Style(heroWidth, style.Grow(1), style.Height(heroHeight), style.Gap(12)).Children(func() {
 				ui.Spacer()
 				ui.Column().Style(style.Gap(0)).Children(func() {
 					ui.Text(now.Format("15:04")).Style(style.Font("DejaVu Sans"), style.FontSize(clockSize), style.TextColor(ink))
@@ -315,9 +328,9 @@ func (p *voicePanel) view() {
 				})
 			})
 			if music.active() {
-				p.music.view(music, art, musicNotice, rightWidth, contentHeight)
+				p.music.view(music, art, musicNotice, rightWidth, mediaHeight)
 			} else if slide.bitmap != nil {
-				p.album.view(slide, rightWidth, contentHeight, p.invalidate)
+				p.album.view(slide, rightWidth, mediaHeight, p.invalidate)
 			}
 		})
 	})
@@ -390,6 +403,7 @@ func runDisplay(ctx context.Context, stop context.CancelFunc) {
 		go panel.album.run(ctx, panel.invalidate)
 		go panel.music.run(ctx, panel.invalidate)
 		go refreshWeather(ctx)
+		go panel.runMotion(ctx)
 		go pollDeviceStatus(ctx)
 		go btSpeaker.run(ctx, &panel)
 		go panel.watchVolume(ctx)
@@ -401,6 +415,8 @@ func runDisplay(ctx context.Context, stop context.CancelFunc) {
 			for {
 				panel.refresh(ctx)
 				panel.refreshCast(ctx)
+				thermal := thermalReadout()
+				panel.change(func(s *panelState) { s.thermal = thermal })
 				if minute := time.Now().Unix() / 60; minute != lastMinute {
 					lastMinute = minute
 					panel.invalidate()

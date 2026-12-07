@@ -5,3 +5,5 @@ package main
 import "context"
 
 func runProximityWake(context.Context) {}
+
+func (p *voicePanel) runNightClock(context.Context) {}

@@ -180,19 +180,62 @@ func (p *voicePanel) display() {
 	p.Unlock()
 	ui.Dynamic(func() {
 		p.viewRevision.Get()
-		p.view()
 		p.Lock()
 		state := p.state
 		p.Unlock()
 		size := c.Size().Get()
-		ui.Overlay(func() {
-			if state.volumeUntil.After(time.Now()) {
-				volumeHUD(state, size.Width, size.Height)
+		w, h := size.Width, size.Height
+		rotated := state.rotation != 0 && w > h
+		if rotated {
+			w, h = h, w
+		}
+		p.layoutWidth = w
+		view := func() {
+			if state.nightClock && state.phase == "idle" && state.alarm == "" {
+				p.nightClockView(w, h)
+				return
 			}
-			if p.quickOpen && p.settings.tab == "" && state.alarm == "" {
-				p.quickControls(state, size.Width, size.Height)
+			p.view(state, w, h)
+			overlays := func() {
+				if state.volumeUntil.After(time.Now()) {
+					volumeHUD(state, w, h)
+				}
+				if p.quickOpen && p.settings.tab == "" && state.alarm == "" {
+					p.quickControls(state, w, h)
+				}
 			}
-		})
+			if rotated {
+				overlays()
+			} else {
+				ui.Overlay(overlays)
+			}
+		}
+		if rotated {
+			// The compositor remains in its fixed kiosk mode. MyGo applies this
+			// transform to both rendering and touch hit-testing.
+			ui.Box().Style(style.Width(size.Width), style.Height(size.Height), style.Background(background)).Children(func() {
+				ui.Box().Style(style.Position(style.Absolute), style.Left((size.Width-w)/2), style.Top((size.Height-h)/2),
+					style.Width(w), style.Height(h), style.Origin(.5, .5), style.Rotate(state.rotation)).Children(view)
+			})
+		} else {
+			view()
+		}
+	})
+}
+
+func (p *voicePanel) nightClockView(w, h float32) {
+	now := time.Now()
+	clock := ui.ButtonBase().Key("night-clock").Label("退出暗夜时钟").Style(
+		style.Width(w), style.Height(h), style.Background(style.Hex("#000000")),
+		style.Align(style.Center), style.Justify(style.Center), style.Direction(style.Vertical), style.Gap(13))
+	clock.OnClick(func() {
+		p.nightHoldUntil.Store(time.Now().Add(time.Minute).UnixNano())
+		p.change(func(s *panelState) { s.nightClock = false })
+	})
+	clock.Children(func() {
+		color := style.Hex("#756455")
+		ui.Text(now.Format("15:04")).Style(style.Font("DejaVu Sans"), style.FontSize(min(float32(120), w*.16)), style.TextColor(color))
+		label(fmt.Sprintf("%d月%d日", now.Month(), now.Day()), 21, color)
 	})
 }
 

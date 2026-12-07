@@ -11,7 +11,11 @@ func settingOptions[T comparable](p *voicePanel, key, title string, active T, op
 			if active == value {
 				text = "● " + text
 			}
-			touchAction(fmt.Sprintf("%s-%d", key, index), text, max(100, float32(len([]rune(text)))*21+22), "", func() {
+			width := max(100, float32(len([]rune(text)))*21+22)
+			if p.layoutWidth < 1000 {
+				width = max(74, float32(len([]rune(text)))*18+16)
+			}
+			touchAction(fmt.Sprintf("%s-%d", key, index), text, width, "", func() {
 				if !(active != value) {
 					return
 				}
@@ -63,6 +67,50 @@ func (s *settingsPanel) voiceView(p *voicePanel) {
 		}
 		return "关闭"
 	}, func(value bool) { settings.ProximityWake = value; save() })
+	if s.preferenceNotice != "" {
+		label(s.preferenceNotice, 18, mint)
+	}
+}
+
+func (s *settingsPanel) hardwareView(p *voicePanel, state panelState) {
+	settings := currentVoiceSettings()
+	save := func() {
+		s.preferenceNotice = "已保存"
+		if err := saveVoiceSettings(settings); err != nil {
+			s.preferenceNotice = "应用设置失败，请重试"
+		}
+	}
+	toggle := func(enabled bool) string {
+		if enabled {
+			return "开启"
+		}
+		return "关闭"
+	}
+	settingsRow("设备温度", state.thermal, func() {})
+	settingOptions(p, "auto-rotate", "自动旋转", settings.AutoRotate, []bool{true, false}, toggle, func(value bool) {
+		settings.AutoRotate = value
+		save()
+	})
+	settingOptions(p, "knock", "双击机身", settings.KnockEnabled, []bool{true, false}, toggle, func(value bool) {
+		settings.KnockEnabled = value
+		save()
+	})
+	settingOptions(p, "knock-action", "双击操作", settings.KnockAction, []string{"toggle", "next", "screen"}, func(value string) string {
+		return map[string]string{"toggle": "播放 / 暂停", "next": "下一首", "screen": "亮屏"}[value]
+	}, func(value string) {
+		settings.KnockAction = value
+		save()
+	})
+	settingOptions(p, "night-clock", "暗夜时钟模式", settings.NightClock, []bool{true, false}, toggle, func(value bool) {
+		settings.NightClock = value
+		save()
+	})
+	settingOptions(p, "night-threshold", "暗光阈值", settings.NightThreshold, []uint16{5, 20, 50, 250}, func(value uint16) string {
+		return fmt.Sprintf("%d", value)
+	}, func(value uint16) {
+		settings.NightThreshold = value
+		save()
+	})
 	if s.preferenceNotice != "" {
 		label(s.preferenceNotice, 18, mint)
 	}

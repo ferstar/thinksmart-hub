@@ -1,0 +1,78 @@
+--- idle-blanker.py
++++ idle-blanker.py
+@@ -49,6 +49,7 @@
+ # the compositor. WLED hardware shuts off below ~1200, so 10 is physically dark but
+ # KWin never sees 0 and leaves the DRM connector alive.
+ BLANK_BRIGHTNESS = 10
++NIGHT_BRIGHTNESS = 1400
+ DIM_BRIGHTNESS = 1600      # sleep hours (WLED goes dark below ~1200)
+ MANUAL_MIN     = 1400      # the user's 0% (hint "brightness"); thinksmart-client mirrors it
+ ALS_PATH       = "/tmp/als_lux"
+@@ -176,6 +177,8 @@
+     hint_seq      = None
+     blank_seq = 0
+     saved_brightness = None
++    before_night = None
++    night = False
+     hold          = False          # a voice conversation is going: never blank
+     dim           = False          # the voice client's sleep hours
+     manual        = None           # the user's backlight level (hint "brightness"), None: auto
+@@ -196,6 +199,8 @@
+         level = saved_brightness if saved_brightness is not None and manual is None else awake_brightness()
+         if dim:
+             level = min(DIM_BRIGHTNESS, level)
++        if night:
++            level = min(NIGHT_BRIGHTNESS, level)
+         if not set_brightness(level):
+             return
+         if POWERDOWN and not write_backlight(BACKLIGHT_POWER, 0):
+@@ -209,7 +214,7 @@
+
+     def blank():
+         nonlocal blanked, saved_brightness
+-        current = get_brightness()
++        current = before_night if night else get_brightness()
+         saved_brightness = current if current is not None and current > BLANK_BRIGHTNESS else None
+         if POWERDOWN:
+             if not write_backlight(BACKLIGHT_POWER, 4):
+@@ -230,14 +235,30 @@
+                 level = int(open("/tmp/user_brightness").read())
+             except Exception:
+                 level = MAX_BRIGHTNESS
+-        return min(DIM_BRIGHTNESS, level) if dim else level
++        if dim:
++            level = min(DIM_BRIGHTNESS, level)
++        return min(NIGHT_BRIGHTNESS, level) if night else level
+
+     while True:
+         had_input = drain(fds, POLL_INTERVAL)
+
+         hint_mtime, hint = read_hint(hint_mtime)
+         if hint is not None:
++            new_night = hint.get("night") is True
+             new_dim, new_manual = bool(hint.get("dim")), manual_brightness(hint.get("brightness"))
++            if new_night != night:
++                if new_night and not blanked:
++                    before_night = get_brightness()
++                night = new_night
++                if not blanked:
++                    if not night and before_night and new_manual is None and not new_dim:
++                        set_brightness(before_night)
++                    else:
++                        dim, manual = new_dim, new_manual
++                        set_brightness(awake_brightness())
++                if not night:
++                    before_night = None
++                    last_wake = time.monotonic()
+             if (new_dim, new_manual) != (dim, manual):
+                 dim, manual = new_dim, new_manual
+                 logger.info(f"Voice client: dim={dim} brightness={manual or 'auto'}")
+@@ -288,7 +309,7 @@
+         if not blanked:
+             # ALS auto-brightness while screen is on (not in the sleep hours or at the user's level)
+             now = time.monotonic()
+-            if not dim and manual is None and now - last_als >= ALS_INTERVAL and now - last_wake >= ALS_WAKE_COOL:
++            if not night and not dim and manual is None and now - last_als >= ALS_INTERVAL and now - last_wake >= ALS_WAKE_COOL:
+                 last_als = now
+                 lux = read_als()
+                 if lux is not None:
