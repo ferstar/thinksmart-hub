@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -34,7 +35,9 @@ type panelState struct {
 type voicePanel struct {
 	sync.Mutex
 	state                      panelState
-	window                     *mygo.Window
+	viewRevision               *ui.Signal[uint64]
+	viewContext                *ui.Context
+	dragging                   bool
 	controls                   sync.Mutex
 	volumeRead                 sync.Mutex
 	quickOpen                  bool
@@ -54,11 +57,10 @@ func (p *voicePanel) change(fn func(*panelState)) {
 	p.Lock()
 	previous := p.state
 	fn(&p.state)
-	window := p.window
 	changed := p.state != previous
 	p.Unlock()
-	if changed && window != nil {
-		window.Invalidate()
+	if changed {
+		p.invalidate()
 	}
 }
 
@@ -176,45 +178,46 @@ func (p *voicePanel) adjust(action string, step int) {
 	}()
 }
 
-var ink = ui.Hex("#f4f6fa")
-var mutedInk = ui.Hex("#8e96a8")
-var mint = ui.Hex("#a8baff")
-var surface = ui.Hex("#161a24")
-var background = ui.Hex("#0c0e14")
-var controlSurface = ui.Hex("#222838")
-var divider = ui.Hex("#2b3242")
+var ink = style.Hex("#f4f6fa")
+var mutedInk = style.Hex("#8e96a8")
+var mint = style.Hex("#a8baff")
+var surface = style.Hex("#161a24")
+var background = style.Hex("#0c0e14")
+var controlSurface = style.Hex("#222838")
+var divider = style.Hex("#2b3242")
 
-func label(c *ui.Context, text string, size float32, color ui.Color) ui.Element {
-	return ui.Text(c, text).Font("Noto Sans CJK SC").FontSize(size).TextColor(color)
+func label(text string, size float32, color style.Color) ui.Element {
+	return ui.Text(text).Style(style.Font("Noto Sans CJK SC"), style.FontSize(size), style.TextColor(color))
 }
 
-func (p *voicePanel) view(c *ui.Context) {
+func (p *voicePanel) view() {
+	c := ui.Current()
 	p.Lock()
 	s := p.state
 	p.Unlock()
 	if s.alarm != "" {
-		ui.Column(c).Fill().Padding(60).Gap(24).AlignItems(ui.Center).Justify(ui.Center).
-			Background(background).Children(func() {
-			micBanner(c, s.microphone)
-			label(c, "提醒时间到了", 32, mint)
-			label(c, s.alarm, 48, ink).FillWidth().MaxLines(5)
-			if touch(c, "dismiss-reminder", "关闭", 160, "stop") {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(60), style.Gap(24), style.Align(style.Center), style.Justify(style.Center), style.Background(background)).Children(func() {
+			micBanner(s.microphone)
+			label("提醒时间到了", 32, mint)
+			label(s.alarm, 48, ink).Style(style.Width(style.Fill), style.MaxLines(5))
+			touchAction("dismiss-reminder", "关闭", 160, "stop", func() {
 				select {
 				case dismissReminder <- struct{}{}:
 				default:
 				}
-			}
+			})
 		})
 		return
 	}
 	if p.settings.tab != "" {
-		p.settings.view(c, p, s)
+		p.settings.view(p, s)
 		return
 	}
 	now := time.Now()
 	weekdays := [...]string{"日", "一", "二", "三", "四", "五", "六"}
 	states := map[string]string{"starting": "正在准备", "idle": "待机", "listening": "正在聆听", "thinking": "正在思考", "speaking": "正在回答", "followup": "等待续聊"}
-	w, h := c.Size()
+	size := c.Size().Get()
+	w, h := size.Width, size.Height
 	pad := max(float32(12), min(w*.016, 20))
 	clockSize := max(float32(55), min(h*.205, 162))
 	contentHeight := max(160, h-2*pad-63)
@@ -231,89 +234,90 @@ func (p *voicePanel) view(c *ui.Context) {
 	if (music.active() || s.microphone.muted()) && fullscreen != nil {
 		p.album.showPhoto(nil, p.invalidate)
 	} else if fullscreen != nil {
-		ui.Image(c.Key("album-fullscreen"), fullscreen).Width(w).Height(h).
-			Fit(ui.Contain).Background(ui.Hex("#000000")).
+		ui.Image(fullscreen).
+			Fit(ui.Contain).Key("album-fullscreen").Style(style.Width(w), style.Height(h), style.Background(style.Hex("#000000"))).
 			OnClick(func() { p.album.showPhoto(nil, p.invalidate) })
 		return
 	}
-	ui.Column(c).Fill().Padding(pad).Gap(15).Background(background).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(13).Children(func() {
-			ui.Spacer(c)
-			p.castBadge(c, s.cast)
-			if deviceStatusBar(c, s) {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(pad), style.Gap(15), style.Background(background)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(13)).Children(func() {
+			ui.Spacer()
+			p.castBadge(s.cast)
+			deviceStatusBar(s, func() {
 				p.quickOpen = !p.quickOpen
 				p.invalidate()
-			}
-			if iconButton(c, "settings", "设置", "settings", 48, false) {
+			})
+			iconButton("settings", "设置", "settings", 48, false).OnClick(func() {
 				p.settings.tab = "wifi"
 				p.settings.run(p, "", nil)
 				p.invalidate()
-			}
+			})
 		})
-		micBanner(c, s.microphone)
+		micBanner(s.microphone)
 		rightWidth := (w - 2*pad) * .52
 		if music.active() {
 			rightWidth = (w - 2*pad) * .49
 		}
-		ui.Row(c).FillWidth().Grow(1).Gap(32).Children(func() {
-			ui.Column(c).Grow(1).Height(contentHeight).Gap(12).Children(func() {
-				ui.Spacer(c)
-				ui.Column(c).Gap(0).Children(func() {
-					ui.Text(c, now.Format("15:04")).Font("DejaVu Sans").FontSize(clockSize).TextColor(ink)
+		ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.Gap(32)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Height(contentHeight), style.Gap(12)).Children(func() {
+				ui.Spacer()
+				ui.Column().Style(style.Gap(0)).Children(func() {
+					ui.Text(now.Format("15:04")).Style(style.Font("DejaVu Sans"), style.FontSize(clockSize), style.TextColor(ink))
 					detail := fmt.Sprintf("%d月%d日 · 星期%s", now.Month(), now.Day(), weekdays[now.Weekday()])
 					if s.weather != "" {
 						detail += "   |   " + s.weather
 					}
-					label(c, detail, 21, mutedInk).FillWidth().MaxLines(1)
+					label(detail, 21, mutedInk).Style(style.Width(style.Fill), style.MaxLines(1))
 				})
 				active := s.phase != "idle" && s.phase != "starting"
-				ui.Column(c).FillWidth().Gap(9).MarginTop(18).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Gap(9), style.Margin(18, 0, 0, 0)).Children(func() {
 					switch {
 					case s.phase == "starting" || active:
 						status := states[s.phase]
 						if s.progress != "" {
 							status = s.progress
 						}
-						phaseBadge(c, s.phase, status)
+						phaseBadge(s.phase, status)
 						if s.heard != "" {
-							label(c, s.heard, 21, mutedInk).FillWidth().MaxLines(2)
+							label(s.heard, 21, mutedInk).Style(style.Width(style.Fill), style.MaxLines(2))
 						}
 						if s.reply != "" {
-							label(c, s.reply, 27, ink).FillWidth().MaxLines(2)
+							label(s.reply, 27, ink).Style(style.Width(style.Fill), style.MaxLines(2))
 						}
 					case s.speaker.HiFi:
-						label(c, "蓝牙直通中 · 点「说话」使用语音", 22, mutedInk).FillWidth().MaxLines(1)
+						label("蓝牙直通中 · 点「说话」使用语音", 22, mutedInk).Style(style.Width(style.Fill), style.MaxLines(1))
 					case !s.microphone.muted():
-						label(c, "说「你好渣渣辉」唤醒", 22, mutedInk).FillWidth().MaxLines(1)
+						label("说「你好渣渣辉」唤醒", 22, mutedInk).Style(style.Width(style.Fill), style.MaxLines(1))
 					}
 					if s.notice != "" {
-						label(c, s.notice, 18, mutedInk)
+						label(s.notice, 18, mutedInk)
 					}
 				})
-				ui.Spacer(c)
-				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					if !s.microphone.muted() && s.phase != "starting" && panelButton(c, "speak", "说话", "说话", "mic", 152, 62, true, true) {
-						sendVoiceAction(manualSpeak)
+				ui.Spacer()
+				ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
+					if !s.microphone.muted() && s.phase != "starting" {
+						panelButton("speak", "说话", "说话", "mic", 152, 62, true, true).
+							OnClick(func() { sendVoiceAction(manualSpeak) })
 					}
 					if active {
 						if s.phase == "speaking" || s.phase == "thinking" {
-							if touch(c, "abort", "打断", 98, "pause") {
+							touchAction("abort", "打断", 98, "pause", func() {
 								sendVoiceAction(manualAbort)
-							}
+							})
 						}
-						if touch(c, "end", "结束", 98, "stop") {
+						touchAction("end", "结束", 98, "stop", func() {
 							sendVoiceAction(manualEnd)
-						}
+						})
 					}
-					if iconButton(c, "home-screen", "熄屏", "screen", 52, false) {
+					iconButton("home-screen", "熄屏", "screen", 52, false).OnClick(func() {
 						p.adjust("screen", 0)
-					}
+					})
 				})
 			})
 			if music.active() {
-				p.music.view(c, music, art, musicNotice, rightWidth, contentHeight)
+				p.music.view(music, art, musicNotice, rightWidth, contentHeight)
 			} else if slide.bitmap != nil {
-				p.album.view(c, slide, rightWidth, contentHeight, p.invalidate)
+				p.album.view(slide, rightWidth, contentHeight, p.invalidate)
 			}
 		})
 	})
@@ -328,61 +332,63 @@ func sendVoiceAction(action voiceAction) {
 
 func (p *voicePanel) invalidate() {
 	p.Lock()
-	window := p.window
+	viewContext := p.viewContext
 	p.Unlock()
-	if window != nil {
-		window.Invalidate()
+	if viewContext != nil {
+		viewContext.Post(func() {
+			if !p.dragging {
+				p.viewRevision.Set(p.viewRevision.Peek() + 1)
+			}
+		})
 	}
 }
 
-func (p *voicePanel) deviceControls(c *ui.Context, s panelState) {
-	p.compactControls(c, s, true)
+func (p *voicePanel) deviceControls(s panelState) {
+	p.compactControls(s, true)
 }
 
-func (p *voicePanel) compactControls(c *ui.Context, s panelState, screen bool) {
+func (p *voicePanel) compactControls(s panelState, screen bool) {
 	level := "自动"
 	if s.brightness >= 0 {
 		level = fmt.Sprintf("%d%%", s.brightness)
 	}
 	volume := volumeLabel(s)
-	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-		p.controlPill(c, "brightness", "亮度", "sun", level)
-		if s.brightness >= 0 && panelButton(c, "auto", "自动", "恢复自动亮度", "", 65, 44, false, true) {
-			p.adjust("auto", 0)
+	ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
+		p.controlPill("brightness", "亮度", "sun", level)
+		if s.brightness >= 0 {
+			panelButton("auto", "自动", "恢复自动亮度", "", 65, 44, false, true).
+				OnClick(func() { p.adjust("auto", 0) })
 		}
-		p.controlPill(c, "volume", "音量", "volume", volume)
+		p.controlPill("volume", "音量", "volume", volume)
 		if screen {
-			ui.Spacer(c)
-			if iconButton(c, "settings-screen", "熄屏", "screen", 44, false) {
+			ui.Spacer()
+			iconButton("settings-screen", "熄屏", "screen", 44, false).OnClick(func() {
 				p.adjust("screen", 0)
-			}
+			})
 		}
 	})
 }
 
-func (p *voicePanel) controlPill(c *ui.Context, action, name, icon, value string) {
-	ui.Row(c).Height(44).PaddingX(6).Gap(2).Radius(22).Background(surface).AlignItems(ui.Center).Children(func() {
-		if iconButton(c, action+"-down", "降低"+name, "minus", 44, false) {
+func (p *voicePanel) controlPill(action, name, icon, value string) {
+	ui.Row().Style(style.Height(44), style.Padding(0, 6, 0, 6), style.Gap(2), style.Radius(22), style.Background(surface), style.Align(style.Center)).Children(func() {
+		iconButton(action+"-down", "降低"+name, "minus", 44, false).OnClick(func() {
 			p.adjust(action, -10)
-		}
-		ui.Icon(c, controlIcons[icon]).FontSize(17).TextColor(mutedInk)
-		label(c, value, 16, ink).Width(44)
-		if iconButton(c, action+"-up", "提高"+name, "plus", 44, false) {
+		})
+		ui.Icon(controlIcons[icon]).Style(style.FontSize(17), style.TextColor(mutedInk))
+		label(value, 16, ink).Style(style.Width(44))
+		iconButton(action+"-up", "提高"+name, "plus", 44, false).OnClick(func() {
 			p.adjust(action, 10)
-		}
+		})
 	})
 }
 
 func runDisplay(ctx context.Context, stop context.CancelFunc) {
 	done := make(chan struct{})
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{Title: "语音助手", Width: 1280, Height: 800, FullScreen: true, Content: ui.View(panel.display)})
-		panel.Lock()
-		panel.window = win
-		panel.Unlock()
+		mygo.NewWindow(mygo.WindowOptions{Title: "语音助手", Width: 1280, Height: 800, FullScreen: true, Content: ui.View(panel.display)})
 		go func() { defer close(done); runVoice(ctx); mygo.App.Quit() }()
-		go panel.album.run(ctx, win.Invalidate)
-		go panel.music.run(ctx, win.Invalidate)
+		go panel.album.run(ctx, panel.invalidate)
+		go panel.music.run(ctx, panel.invalidate)
 		go refreshWeather(ctx)
 		go pollDeviceStatus(ctx)
 		go btSpeaker.run(ctx, &panel)
@@ -397,7 +403,7 @@ func runDisplay(ctx context.Context, stop context.CancelFunc) {
 				panel.refreshCast(ctx)
 				if minute := time.Now().Unix() / 60; minute != lastMinute {
 					lastMinute = minute
-					win.Invalidate()
+					panel.invalidate()
 				}
 				select {
 				case <-ctx.Done():

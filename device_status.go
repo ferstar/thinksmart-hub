@@ -10,6 +10,7 @@ import (
 	"time"
 	"unsafe"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -101,10 +102,10 @@ func pollDeviceStatus(ctx context.Context) {
 	}
 }
 
-var alertInk = ui.Hex("#ffb8b2")
-var alertSurface = ui.Hex("#4c2423")
+var alertInk = s.Hex("#ffb8b2")
+var alertSurface = s.Hex("#4c2423")
 
-func micBanner(c *ui.Context, status micStatus) {
+func micBanner(status micStatus) {
 	if !status.muted() {
 		return
 	}
@@ -112,11 +113,10 @@ func micBanner(c *ui.Context, status micStatus) {
 	if status == micSoftwareMute {
 		title, hint = "麦克风已软件静音", "请解除系统输入静音，即可恢复唤醒。"
 	}
-	ui.Row(c).FillWidth().Height(56).PaddingX(14).Gap(12).Radius(12).
-		Background(alertSurface).Border(1, ui.Hex("#9b514c")).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, controlIcons["mic-off"]).FontSize(23).TextColor(alertInk)
-		label(c, title, 23, alertInk).Bold()
-		label(c, hint, 18, alertInk).Grow(1).MaxLines(1)
+	ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Padding(0, 14, 0, 14), s.Gap(12), s.Radius(12), s.Background(alertSurface), s.BorderWidth(1), s.BorderColor(s.Hex("#9b514c")), s.Align(s.Center)).Children(func() {
+		ui.Icon(controlIcons["mic-off"]).Style(s.FontSize(23), s.TextColor(alertInk))
+		label(title, 23, alertInk).Style(s.FontWeight(s.Bold))
+		label(hint, 18, alertInk).Style(s.Grow(1), s.MaxLines(1))
 	})
 }
 
@@ -130,14 +130,13 @@ func volumeLabel(state panelState) string {
 	return volume
 }
 
-func deviceStatusBar(c *ui.Context, state panelState) bool {
+func deviceStatusBar(state panelState, toggle func()) {
 	mic := map[micStatus]string{micUnknown: "状态未知", micReady: "可用", micPhysicalMute: "实体静音", micSoftwareMute: "软件静音"}[state.microphone]
 	asr, asrLabel := "LAN", "局域网识别优先"
 	if currentVoiceSettings().ASR == "local" {
 		asr, asrLabel = "本地", "仅本地识别"
 	}
-	open := false
-	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(s.Gap(16), s.Align(s.Center)).Children(func() {
 		if state.speaker.Phone != "" {
 			text := "蓝牙音箱 · " + state.speaker.Phone
 			title := "音箱已连接"
@@ -145,9 +144,9 @@ func deviceStatusBar(c *ui.Context, state panelState) bool {
 				title = "蓝牙 Hi-Fi"
 				text += " · 直通模式，点说话切回语音"
 			}
-			ui.Row(c).Height(28).PaddingX(9).Gap(5).Radius(14).Background(controlSurface).AlignItems(ui.Center).Tooltip(text).Children(func() {
-				ui.Icon(c, controlIcons["bt"]).FontSize(16).TextColor(mint)
-				label(c, title, 14, mint).Label(text)
+			ui.Row().Style(s.Height(28), s.Padding(0, 9, 0, 9), s.Gap(5), s.Radius(14), s.Background(controlSurface), s.Align(s.Center)).Tooltip(text).Children(func() {
+				ui.Icon(controlIcons["bt"]).Style(s.FontSize(16), s.TextColor(mint))
+				label(title, 14, mint).Label(text)
 			})
 		}
 		for _, item := range []struct {
@@ -164,28 +163,24 @@ func deviceStatusBar(c *ui.Context, state panelState) bool {
 			if icon == "mic" && state.microphone.muted() {
 				color, icon = mutedInk, "mic-off"
 			}
-			ui.Icon(c, controlIcons[icon]).FontSize(19).TextColor(color).Label(item.text).Tooltip(item.text)
+			ui.Icon(controlIcons[icon]).Style(s.FontSize(19), s.TextColor(color)).Label(item.text).Tooltip(item.text)
 		}
-		ui.Row(c).Height(28).PaddingX(10).Radius(14).Background(controlSurface).AlignItems(ui.Center).Tooltip(asrLabel).Children(func() {
-			label(c, asr, 14, mint).Label(asrLabel)
+		ui.Row().Style(s.Height(28), s.Padding(0, 10, 0, 10), s.Radius(14), s.Background(controlSurface), s.Align(s.Center)).Tooltip(asrLabel).Children(func() {
+			label(asr, 14, mint).Label(asrLabel)
 		})
-		button := ui.ButtonBase(c.Key("quick-controls")).Height(48).Width(115).Radius(24).Label("亮度与音量")
-		if button.Pressed() || button.Hovered() {
-			button.Background(controlSurface)
-		}
+		button := ui.ButtonBase().Key("quick-controls").Style(s.Height(48), s.Width(115), s.Radius(24),
+			s.Pressed(s.Background(controlSurface)), s.Hover(s.Background(controlSurface))).Label("亮度与音量").OnClick(toggle)
 		button.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-				ui.Icon(c, controlIcons["sun"]).FontSize(18).TextColor(mutedInk)
-				ui.Icon(c, controlIcons["volume"]).FontSize(18).TextColor(mutedInk)
-				label(c, volumeLabel(state), 17, ink)
+			ui.Row().Style(s.Align(s.Center), s.Gap(7)).Children(func() {
+				ui.Icon(controlIcons["sun"]).Style(s.FontSize(18), s.TextColor(mutedInk))
+				ui.Icon(controlIcons["volume"]).Style(s.FontSize(18), s.TextColor(mutedInk))
+				label(volumeLabel(state), 17, ink)
 			})
 		})
-		open = button.Clicked()
 	})
-	return open
 }
 
-func phaseBadge(c *ui.Context, phase, status string) {
+func phaseBadge(phase, status string) {
 	color, icon := mutedInk, "asr"
 	switch phase {
 	case "listening":
@@ -197,8 +192,8 @@ func phaseBadge(c *ui.Context, phase, status string) {
 	case "followup":
 		color, icon = mint, "mic"
 	}
-	ui.Row(c).Height(32).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, controlIcons[icon]).FontSize(18).TextColor(color)
-		label(c, status, 20, color).MaxLines(1)
+	ui.Row().Style(s.Height(32), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Icon(controlIcons[icon]).Style(s.FontSize(18), s.TextColor(color))
+		label(status, 20, color).Style(s.MaxLines(1))
 	})
 }

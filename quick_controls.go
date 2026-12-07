@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -91,42 +92,75 @@ func volumeKeyStep(event [24]byte, key volumeKey) int {
 	return 0
 }
 
-type quickSlider struct{ lastTouch time.Time }
+type quickSlider struct{}
 
-func (s *quickSlider) view(c *ui.Context, id, name string, level int, width float32, set func(int)) {
-	slider := ui.ButtonBase(c.Key(id)).Width(width).Height(46).Role(ui.RoleSlider).Label(name).
+func sliderGesture(element ui.Element, preview func(float32), commit func(float32)) {
+	active := false
+	touchID := uint64(0)
+	finish := func() {
+		active = false
+		panel.dragging = false
+		panel.invalidate()
+	}
+	ui.OnCleanup(func() {
+		if active {
+			panel.dragging = false
+		}
+	})
+	element.OnTouch(func(ev ui.Touch) {
+		if ev.Phase == ui.TouchBegan && !active {
+			active = true
+			touchID = ev.ID
+			panel.dragging = true
+		}
+		if !active || ev.ID != touchID {
+			return
+		}
+		switch ev.Phase {
+		case ui.TouchBegan, ui.TouchMoved:
+			preview(ev.X)
+		case ui.TouchEnded:
+			commit(ev.X)
+			finish()
+		case ui.TouchCanceled:
+			finish()
+		}
+	}).OnPointer(func(ev ui.PointerEvent) {
+		if ev.Pointer == ui.PointerTouch || ev.Button != 0 {
+			return
+		}
+		switch ev.Kind {
+		case ui.PointerPress:
+			active = true
+			panel.dragging = true
+			preview(ev.X)
+		case ui.PointerMove:
+			if active {
+				preview(ev.X)
+			}
+		case ui.PointerRelease:
+			if active {
+				commit(ev.X)
+				finish()
+			}
+		case ui.PointerCancel:
+			if active {
+				finish()
+			}
+		}
+	})
+}
+
+func (s *quickSlider) view(id, name string, level int, width float32, set func(int)) {
+	slider := ui.ButtonBase().Key(id).Style(style.Width(width), style.Height(46)).Role(ui.RoleSlider).Label(name).
 		Range(0, 100, float64(max(0, min(100, level))))
 	track := width - 26
 	at := func(x float32) int { return int(100*min(1, max(0, (x-13)/track)) + .5) }
-	x, _, _ := slider.PointerPosition()
-	_, _, dragging := slider.Dragged()
-	_, _, released := slider.DragEnded()
-	clicked := slider.Clicked()
-	commit := func(next int) { level = next; set(next) }
-	for _, finger := range slider.Touches() {
-		s.lastTouch = time.Now()
-		switch finger.Phase {
-		case ui.TouchBegan, ui.TouchMoved, ui.TouchStationary:
-			level, dragging = at(finger.X), true
-		case ui.TouchEnded:
-			commit(at(finger.X))
-		}
-		break
-	}
-	if time.Since(s.lastTouch) > 200*time.Millisecond {
-		switch {
-		case clicked || released:
-			commit(at(x))
-		case dragging:
-			level = at(x)
-		}
-	}
-	if slider.Shortcut(0, ui.KeyLeft) {
-		commit(max(0, level-5))
-	}
-	if slider.Shortcut(0, ui.KeyRight) {
-		commit(min(100, level+5))
-	}
+	dragging := false
+	commit := func(next int) { level = next; dragging = false; slider.Repaint(); set(next) }
+	sliderGesture(slider, func(x float32) { level = at(x); dragging = true; slider.Repaint() }, func(x float32) { commit(at(x)) })
+	slider.OnShortcut(0, ui.KeyLeft, func() { commit(max(0, level-5)) })
+	slider.OnShortcut(0, ui.KeyRight, func() { commit(min(100, level+5)) })
 	slider.Draw(func(p *ui.Painter, r ui.Rect) {
 		value := float32(min(100, max(0, level))) / 100
 		color, radius := mint, float32(9)
@@ -139,36 +173,41 @@ func (s *quickSlider) view(c *ui.Context, id, name string, level int, width floa
 	})
 }
 
-func (p *voicePanel) display(c *ui.Context) {
-	p.view(c)
+func (p *voicePanel) display() {
+	c := ui.Current()
 	p.Lock()
-	state := p.state
+	p.viewRevision, p.viewContext = ui.NewSignal(uint64(0)), c
 	p.Unlock()
-	width, height := c.Size()
-	ui.Overlay(c, func() {
-		if state.volumeUntil.After(time.Now()) {
-			volumeHUD(c, state, width, height)
-		}
-		if p.quickOpen && p.settings.tab == "" && state.alarm == "" {
-			p.quickControls(c, state, width, height)
-		}
+	ui.Dynamic(func() {
+		p.viewRevision.Get()
+		p.view()
+		p.Lock()
+		state := p.state
+		p.Unlock()
+		size := c.Size().Get()
+		ui.Overlay(func() {
+			if state.volumeUntil.After(time.Now()) {
+				volumeHUD(state, size.Width, size.Height)
+			}
+			if p.quickOpen && p.settings.tab == "" && state.alarm == "" {
+				p.quickControls(state, size.Width, size.Height)
+			}
+		})
 	})
 }
 
-func (p *voicePanel) quickControls(c *ui.Context, state panelState, width, height float32) {
-	if ui.Box(c.Key("quick-backdrop")).Absolute().Left(0).Top(0).Size(width, height).
-		Background(ui.RGBA(5, 7, 12, .32)).Clicked() {
-		p.quickOpen = false
-		p.invalidate()
-	}
+func (p *voicePanel) quickControls(state panelState, width, height float32) {
+	ui.Box().Key("quick-backdrop").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(width), style.Height(height), style.Background(style.RGBA(5, 7, 12, .32))).
+		OnClick(func() {
+			p.quickOpen = false
+			p.invalidate()
+		})
 	pad := max(float32(22), min(width*.045, 60))
 	const cardWidth = 390
-	card := ui.Column(c.Key("quick-card")).Absolute().Right(pad).Top(pad+54).Width(cardWidth).
-		Padding(22).Gap(8).Radius(24).Background(surface).Border(1, divider).
-		Shadow(0, 14, 32, 0, ui.RGBA(0, 0, 0, .50))
-	card.Clicked()
+	card := ui.Column().Key("quick-card").Style(style.Position(style.Absolute), style.Right(pad), style.Top(pad+54), style.Width(cardWidth), style.Padding(22), style.Gap(8), style.Radius(24), style.Background(surface), style.BorderWidth(1), style.BorderColor(divider), style.Shadow(style.BoxShadow{X: 0, Y: 14, Blur: 32, Spread: 0, Color: style.RGBA(0, 0, 0, .50)}))
+	card.OnClick(func() {})
 	card.Children(func() {
-		label(c, "显示与声音", 24, ink).Bold()
+		label("显示与声音", 24, ink).Style(style.FontWeight(style.Bold))
 		brightness := state.brightness
 		text := "自动"
 		if brightness < 0 {
@@ -176,47 +215,45 @@ func (p *voicePanel) quickControls(c *ui.Context, state panelState, width, heigh
 		} else {
 			text = fmt.Sprintf("%d%%", brightness)
 		}
-		ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, controlIcons["sun"]).FontSize(19).TextColor(mint)
-			label(c, "亮度", 18, ink)
-			ui.Spacer(c)
-			label(c, text, 16, mutedInk)
+		ui.Row().Style(style.Width(style.Fill), style.Gap(9), style.Align(style.Center)).Children(func() {
+			ui.Icon(controlIcons["sun"]).Style(style.FontSize(19), style.TextColor(mint))
+			label("亮度", 18, ink)
+			ui.Spacer()
+			label(text, 16, mutedInk)
 			title := "设为自动"
 			if state.brightness < 0 {
 				title = "自动已开"
 			}
-			if panelButton(c, "quick-auto", title, "切换自动亮度", "", 104, 40, state.brightness < 0, true) {
+			panelButton("quick-auto", title, "切换自动亮度", "", 104, 40, state.brightness < 0, true).OnClick(func() {
 				if state.brightness < 0 {
 					p.adjust("brightness-set", brightness)
 				} else {
 					p.adjust("auto", 0)
 				}
-			}
+			})
 		})
-		p.brightnessDrag.view(c, "brightness-slider", "亮度", brightness, cardWidth-44, func(value int) { p.adjust("brightness-set", value) })
-		ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, controlIcons["volume"]).FontSize(19).TextColor(mint)
-			label(c, "音量", 18, ink)
-			ui.Spacer(c)
-			label(c, volumeLabel(state), 16, mutedInk)
+		p.brightnessDrag.view("brightness-slider", "亮度", brightness, cardWidth-44, func(value int) { p.adjust("brightness-set", value) })
+		ui.Row().Style(style.Width(style.Fill), style.Gap(9), style.Align(style.Center)).Children(func() {
+			ui.Icon(controlIcons["volume"]).Style(style.FontSize(19), style.TextColor(mint))
+			label("音量", 18, ink)
+			ui.Spacer()
+			label(volumeLabel(state), 16, mutedInk)
 		})
-		p.volumeDrag.view(c, "volume-slider", "音量", state.volume, cardWidth-44, func(value int) { p.adjust("volume-set", value) })
+		p.volumeDrag.view("volume-slider", "音量", state.volume, cardWidth-44, func(value int) { p.adjust("volume-set", value) })
 	})
 }
 
-func volumeHUD(c *ui.Context, state panelState, width, height float32) {
+func volumeHUD(state panelState, width, height float32) {
 	const hudWidth = 340
-	ui.Row(c.Key("volume-hud")).Absolute().Right(max(20, (width-hudWidth)/2)).Top(height-109).
-		Width(hudWidth).Height(64).PaddingX(18).Gap(13).Radius(26).Background(surface).
-		Border(1, divider).AlignItems(ui.Center).PassThrough().Children(func() {
-		ui.Icon(c, controlIcons["volume"]).FontSize(25).TextColor(mint)
+	ui.Row().Key("volume-hud").Style(style.Position(style.Absolute), style.Right(max(20, (width-hudWidth)/2)), style.Top(height-109), style.Width(hudWidth), style.Height(64), style.Padding(0, 18, 0, 18), style.Gap(13), style.Radius(26), style.Background(surface), style.BorderWidth(1), style.BorderColor(divider), style.Align(style.Center)).PassThrough(true).Children(func() {
+		ui.Icon(controlIcons["volume"]).Style(style.FontSize(25), style.TextColor(mint))
 		level := max(0, min(100, state.volume))
 		if state.muted {
 			level = 0
 		}
-		ui.Row(c).Width(206).Height(6).Radius(3).Background(divider).Children(func() {
-			ui.Box(c).Width(206 * float32(level) / 100).Height(6).Radius(3).Background(mint)
+		ui.Row().Style(style.Width(206), style.Height(6), style.Radius(3), style.Background(divider)).Children(func() {
+			ui.Box().Style(style.Width(206*float32(level)/100), style.Height(6), style.Radius(3), style.Background(mint))
 		})
-		label(c, volumeLabel(state), 18, ink)
+		label(volumeLabel(state), 18, ink)
 	})
 }

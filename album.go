@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
@@ -174,24 +175,26 @@ func (a *photoAlbum) showPhoto(bitmap *ui.Bitmap, invalidate func()) {
 	invalidate()
 }
 
-func (a *photoAlbum) view(c *ui.Context, slide albumSlide, width, height float32, invalidate func()) {
-	ui.Column(c).Width(width).Height(height).Radius(32).Background(surface).Children(func() {
-		ui.Image(c.Key("album-photo"), slide.bitmap).Width(width).Height(height).
-			Fit(ui.Cover).Radius(32).Label("全屏查看照片").OnClick(func() { a.showPhoto(slide.bitmap, invalidate) })
-		ui.Row(c).Absolute().Right(16).Bottom(16).Height(44).PaddingX(8).Gap(2).
-			Radius(22).Background(ui.RGBA(12, 14, 20, .82)).AlignItems(ui.Center).Children(func() {
+func (a *photoAlbum) view(slide albumSlide, width, height float32, invalidate func()) {
+	ui.Column().Style(s.Width(width), s.Height(height), s.Radius(32), s.Background(surface)).Children(func() {
+		ui.Image(slide.bitmap).
+			Fit(ui.Cover).Key("album-photo").Style(s.Width(width), s.Height(height), s.Radius(32)).Label("全屏查看照片").OnClick(func() { a.showPhoto(slide.bitmap, invalidate) })
+		ui.Row().Style(s.Position(s.Absolute), s.Right(16), s.Bottom(16), s.Height(44), s.Padding(0, 8, 0, 8), s.Gap(2), s.Radius(22), s.Background(s.RGBA(12, 14, 20, .82)), s.Align(s.Center)).Children(func() {
 			if slide.total > 1 {
 				title, icon := "暂停轮播", "pause"
 				if slide.paused {
 					title, icon = "继续轮播", "play"
 				}
-				if iconButton(c, "album-toggle", title, icon, 44, false) {
+				iconButton("album-toggle", title, icon, 44, false).OnClick(func() {
 					a.send("toggle")
+				})
+			}
+			panelButton("album-index", fmt.Sprintf("%d/%d", slide.index, slide.total), "下一张照片", "", 48, 44, false, true).OnClick(func() {
+				if !(slide.total > 1) {
+					return
 				}
-			}
-			if panelButton(c, "album-index", fmt.Sprintf("%d/%d", slide.index, slide.total), "下一张照片", "", 48, 44, false, true) && slide.total > 1 {
 				a.send("next")
-			}
+			})
 		})
 	})
 }

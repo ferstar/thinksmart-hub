@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -46,7 +47,8 @@ func (s *settingsPanel) run(p *voicePanel, title string, action func(context.Con
 	}()
 }
 
-func (s *settingsPanel) view(c *ui.Context, p *voicePanel, panel panelState) {
+func (s *settingsPanel) view(p *voicePanel, panel panelState) {
+	c := ui.Current()
 	if s.result != nil {
 		select {
 		case result := <-s.result:
@@ -55,19 +57,19 @@ func (s *settingsPanel) view(c *ui.Context, p *voicePanel, panel panelState) {
 		default:
 		}
 	}
-	w, _ := c.Size()
-	ui.Column(c).Fill().Padding(max(float32(22), min(w*.045, 60))).Gap(10).Background(background).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-			if touch(c, "settings-back", "返回", 108, "back") {
+	w := c.Size().Peek().Width
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(max(float32(22), min(w*.045, 60))), style.Gap(10), style.Background(background)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12)).Children(func() {
+			touchAction("settings-back", "返回", 108, "back", func() {
 				if s.target.ssid != "" {
 					s.target, s.password = wifiNetwork{}, ""
 				} else {
 					s.tab, s.page = "", 0
 				}
 				p.invalidate()
-			}
-			label(c, "设置", 32, ink).Bold()
-			ui.Spacer(c)
+			})
+			label("设置", 32, ink).Style(style.FontWeight(style.Bold))
+			ui.Spacer()
 			for _, tab := range []struct{ id, title, icon string }{
 				{"wifi", "Wi-Fi", "wifi"}, {"bt", "蓝牙", "bt"}, {"voice", "语音", "mic"}, {"model", "模型", "settings"},
 			} {
@@ -75,78 +77,84 @@ func (s *settingsPanel) view(c *ui.Context, p *voicePanel, panel panelState) {
 				if tab.id == s.tab {
 					title = "● " + title
 				}
-				if touch(c, "settings-"+tab.id, title, 142, tab.icon) {
+				touchAction("settings-"+tab.id, title, 142, tab.icon, func() {
 					if tab.id != s.tab && (tab.id == "wifi" || tab.id == "bt") {
 						s.run(p, "", nil)
 					}
 					s.tab, s.page, s.target, s.password = tab.id, 0, wifiNetwork{}, ""
 					s.preferenceNotice = ""
 					p.invalidate()
-				}
+				})
 			}
 		})
-		micBanner(c, panel.microphone)
-		ui.Column(c).FillWidth().Grow(1).Gap(9).Children(func() {
+		micBanner(panel.microphone)
+		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Gap(9)).Children(func() {
 			switch {
 			case s.target.ssid != "":
-				s.passwordView(c, p)
+				s.passwordView(p)
 			case s.tab == "wifi":
-				s.wifiView(c, p)
+				s.wifiView(p)
 			case s.tab == "voice":
-				s.voiceView(c, p)
+				s.voiceView(p)
 			case s.tab == "model":
-				s.modelView(c, p)
+				s.modelView(p)
 			default:
-				s.bluetoothView(c, p, panel.speaker)
+				s.bluetoothView(p, panel.speaker)
 			}
 		})
-		p.deviceControls(c, panel)
+		p.deviceControls(panel)
 	})
 }
 
-func settingsRow(c *ui.Context, title, detail string, controls func()) {
-	ui.Row(c).FillWidth().Height(59).PaddingX(12).Radius(14).Background(surface).AlignItems(ui.Center).Gap(14).Children(func() {
-		ui.Column(c).Grow(1).Gap(0).Children(func() {
-			label(c, title, 21, ink).Bold().FillWidth().MaxLines(1)
+func settingsRow(title, detail string, controls func()) {
+	ui.Row().Style(style.Width(style.Fill), style.Height(59), style.Padding(0, 12, 0, 12), style.Radius(14), style.Background(surface), style.Align(style.Center), style.Gap(14)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Gap(0)).Children(func() {
+			label(title, 21, ink).Style(style.FontWeight(style.Bold), style.Width(style.Fill), style.MaxLines(1))
 			if detail != "" {
-				label(c, detail, 16, mutedInk).FillWidth().MaxLines(1)
+				label(detail, 16, mutedInk).Style(style.Width(style.Fill), style.MaxLines(1))
 			}
 		})
 		controls()
 	})
 }
 
-func (s *settingsPanel) pages(c *ui.Context, p *voicePanel, count int) (int, int) {
+func (s *settingsPanel) pages(p *voicePanel, count int) (int, int) {
 	const pageSize = 5
 	last := max(0, (count-1)/pageSize)
 	s.page = min(s.page, last)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(12)).Children(func() {
 		if s.result != nil {
 			message := "正在读取…"
 			if s.busy != "" {
 				message = "正在" + s.busy + "…"
 			}
-			label(c, message, 17, mint)
+			label(message, 17, mint)
 		} else if s.notice != "" {
-			label(c, s.notice, 17, ui.Hex("#ffc18b"))
+			label(s.notice, 17, style.Hex("#ffc18b"))
 		}
-		ui.Spacer(c)
+		ui.Spacer()
 		if last > 0 {
-			if touch(c, "settings-prev", "上一页", 124, "left") && s.page > 0 {
+			touchAction("settings-prev", "上一页", 124, "left", func() {
+				if !(s.page > 0) {
+					return
+				}
 				s.page--
 				p.invalidate()
-			}
-			label(c, fmt.Sprintf("%d / %d", s.page+1, last+1), 18, mutedInk)
-			if touch(c, "settings-next", "下一页", 124, "right") && s.page < last {
+			})
+			label(fmt.Sprintf("%d / %d", s.page+1, last+1), 18, mutedInk)
+			touchAction("settings-next", "下一页", 124, "right", func() {
+				if !(s.page < last) {
+					return
+				}
 				s.page++
 				p.invalidate()
-			}
+			})
 		}
 	})
 	return s.page * pageSize, min(count, (s.page+1)*pageSize)
 }
 
-func (s *settingsPanel) wifiView(c *ui.Context, p *voicePanel) {
+func (s *settingsPanel) wifiView(p *voicePanel) {
 	summary := "未连接"
 	if s.status.wifiErr != "" {
 		summary = s.status.wifiErr
@@ -162,8 +170,11 @@ func (s *settingsPanel) wifiView(c *ui.Context, p *voicePanel) {
 		ip = "—"
 	}
 	device := s.status.wifiDevice
-	settingsRow(c, summary, "IP  "+ip, func() {
-		if touch(c, "wifi-scan", "扫描", 110, "scan") && s.result == nil {
+	settingsRow(summary, "IP  "+ip, func() {
+		touchAction("wifi-scan", "扫描", 110, "scan", func() {
+			if !(s.result == nil) {
+				return
+			}
 			s.page = 0
 			s.run(p, "扫描 Wi-Fi", func(ctx context.Context) error {
 				if device == "" {
@@ -172,9 +183,9 @@ func (s *settingsPanel) wifiView(c *ui.Context, p *voicePanel) {
 				_, err := nm(ctx, "-w", "10", "device", "wifi", "list", "ifname", device, "--rescan", "yes")
 				return err
 			})
-		}
+		})
 	})
-	first, end := s.pages(c, p, len(s.status.wifi))
+	first, end := s.pages(p, len(s.status.wifi))
 	for _, network := range s.status.wifi[first:end] {
 		var details []string
 		if network.profile != "" {
@@ -186,20 +197,25 @@ func (s *settingsPanel) wifiView(c *ui.Context, p *voicePanel) {
 		if network.security != "" && network.security != "--" {
 			details = append(details, network.security)
 		}
-		settingsRow(c, network.ssid, strings.Join(details, "  ·  "), func() {
+		settingsRow(network.ssid, strings.Join(details, "  ·  "), func() {
 			if network.active {
-				label(c, "已连接", 19, mint)
-			} else if touch(c, "wifi-"+network.ssid, "连接", 110, "connect") && s.result == nil {
-				switch {
-				case network.profile != "" || network.security == "" || network.security == "--":
-					s.joinWiFi(p, network, "")
-				case strings.Contains(network.security, "802.1X") || strings.Contains(network.security, "WEP"):
-					s.notice = "此网络需要先在系统中配置连接"
-					p.invalidate()
-				default:
-					s.target, s.password, s.keyboard = network, "", 0
-					p.invalidate()
-				}
+				label("已连接", 19, mint)
+			} else {
+				touchAction("wifi-"+network.ssid, "连接", 110, "connect", func() {
+					if !(s.result == nil) {
+						return
+					}
+					switch {
+					case network.profile != "" || network.security == "" || network.security == "--":
+						s.joinWiFi(p, network, "")
+					case strings.Contains(network.security, "802.1X") || strings.Contains(network.security, "WEP"):
+						s.notice = "此网络需要先在系统中配置连接"
+						p.invalidate()
+					default:
+						s.target, s.password, s.keyboard = network, "", 0
+						p.invalidate()
+					}
+				})
 			}
 		})
 	}
@@ -214,21 +230,27 @@ func (s *settingsPanel) joinWiFi(p *voicePanel, network wifiNetwork, password st
 	p.invalidate()
 }
 
-func (s *settingsPanel) passwordView(c *ui.Context, p *voicePanel) {
-	label(c, "连接 "+s.target.ssid, 25, ink).FillWidth().MaxLines(1)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+func (s *settingsPanel) passwordView(p *voicePanel) {
+	label("连接 "+s.target.ssid, 25, ink).Style(style.Width(style.Fill), style.MaxLines(1))
+	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(10)).Children(func() {
 		text := "请输入 Wi-Fi 密码"
 		if s.password != "" {
 			text = strings.Repeat("•", len(s.password))
 		}
-		label(c, text, 23, mint).Grow(1).MaxLines(1)
-		if touch(c, "password-delete", "退格", 110, "delete") && len(s.password) > 0 {
+		label(text, 23, mint).Style(style.Grow(1), style.MaxLines(1))
+		touchAction("password-delete", "退格", 110, "delete", func() {
+			if !(len(s.password) > 0) {
+				return
+			}
 			s.password = s.password[:len(s.password)-1]
 			p.invalidate()
-		}
-		if touch(c, "password-submit", "连接", 110, "connect") && len(s.password) >= 8 {
+		})
+		touchAction("password-submit", "连接", 110, "connect", func() {
+			if !(len(s.password) >= 8) {
+				return
+			}
 			s.joinWiFi(p, s.target, s.password)
-		}
+		})
 	})
 	layouts := [][]string{
 		{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"},
@@ -236,31 +258,34 @@ func (s *settingsPanel) passwordView(c *ui.Context, p *voicePanel) {
 		{"!@#$%^&*()", "-_+=[]{}|\\", ";:'\",.<>/?", "~`"},
 	}
 	for _, row := range layouts[s.keyboard] {
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row().Style(style.Gap(8)).Children(func() {
 			for _, char := range row {
-				if touch(c, "key-"+string(char), string(char), 65) && len(s.password) < 64 {
+				touchAction("key-"+string(char), string(char), 65, "", func() {
+					if !(len(s.password) < 64) {
+						return
+					}
 					s.password += string(char)
 					p.invalidate()
-				}
+				})
 			}
 		})
 	}
-	ui.Row(c).Gap(8).Children(func() {
+	ui.Row().Style(style.Gap(8)).Children(func() {
 		for index, title := range []string{"小写", "大写", "符号", "空格"} {
-			if touch(c, "keyboard-"+title, title, 100) {
+			touchAction("keyboard-"+title, title, 100, "", func() {
 				if index < len(layouts) {
 					s.keyboard = index
 				} else if len(s.password) < 64 {
 					s.password += " "
 				}
 				p.invalidate()
-			}
+			})
 		}
-		label(c, "至少 8 个字符", 17, mutedInk)
+		label("至少 8 个字符", 17, mutedInk)
 	})
 }
 
-func (s *settingsPanel) bluetoothView(c *ui.Context, p *voicePanel, speaker speakerStatus) {
+func (s *settingsPanel) bluetoothView(p *voicePanel, speaker speakerStatus) {
 	name := speaker.Name
 	if name == "" {
 		name = "ThinkSmart View"
@@ -272,10 +297,13 @@ func (s *settingsPanel) bluetoothView(c *ui.Context, p *voicePanel, speaker spea
 	if speaker.Phone != "" {
 		detail += " · 已连接 " + speaker.Phone
 	}
-	settingsRow(c, "蓝牙音箱模式", detail, func() {
-		if speaker.Available && touch(c, "bt-speaker", action, 145, "bt") && s.result == nil {
+	settingsRow("蓝牙音箱模式", detail, func() {
+		touchAction("bt-speaker", action, 145, "bt", func() {
+			if !(speaker.Available && s.result == nil) {
+				return
+			}
 			s.run(p, action, func(context.Context) error { return btSpeaker.window(speaker.Seconds == 0) })
-		}
+		})
 	})
 	title, button, power := "蓝牙已关闭", "开启", "on"
 	if s.status.btPower {
@@ -284,18 +312,24 @@ func (s *settingsPanel) bluetoothView(c *ui.Context, p *voicePanel, speaker spea
 	if s.status.btErr != "" {
 		title = s.status.btErr
 	}
-	settingsRow(c, title, "", func() {
-		if touch(c, "bt-power", button, 110, "power") && s.result == nil {
+	settingsRow(title, "", func() {
+		touchAction("bt-power", button, 110, "power", func() {
+			if !(s.result == nil) {
+				return
+			}
 			s.run(p, button+"蓝牙", func(ctx context.Context) error {
 				return bluetoothAction(ctx, "power", power)
 			})
-		}
-		if s.status.btPower && touch(c, "bt-scan", "扫描", 110, "scan") && s.result == nil {
+		})
+		touchAction("bt-scan", "扫描", 110, "scan", func() {
+			if !(s.status.btPower && s.result == nil) {
+				return
+			}
 			s.page = 0
 			s.run(p, "扫描蓝牙", scanBluetooth)
-		}
+		})
 	})
-	first, end := s.pages(c, p, len(s.status.bt))
+	first, end := s.pages(p, len(s.status.bt))
 	for _, device := range s.status.bt[first:end] {
 		detail, action, button := "附近设备", "connect", "连接"
 		if device.paired {
@@ -310,16 +344,19 @@ func (s *settingsPanel) bluetoothView(c *ui.Context, p *voicePanel, speaker spea
 		if name == "" {
 			name = device.address
 		}
-		settingsRow(c, name, detail+"  ·  "+device.address, func() {
+		settingsRow(name, detail+"  ·  "+device.address, func() {
 			icon := "connect"
 			if device.connected {
 				icon = "disconnect"
 			}
-			if s.status.btPower && touch(c, "bt-"+device.address, button, 110, icon) && s.result == nil {
+			touchAction("bt-"+device.address, button, 110, icon, func() {
+				if !(s.status.btPower && s.result == nil) {
+					return
+				}
 				s.run(p, button+"蓝牙设备", func(ctx context.Context) error {
 					return bluetoothAction(ctx, action, device.address)
 				})
-			}
+			})
 		})
 	}
 }

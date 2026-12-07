@@ -1,8 +1,7 @@
 package main
 
 import (
-	"time"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -48,67 +47,62 @@ func makeControlIcons() map[string]*ui.SVG {
 	return icons
 }
 
-func touch(c *ui.Context, id, title string, width float32, glyph ...string) bool {
-	icon := ""
-	if len(glyph) > 0 {
-		icon = glyph[0]
-	}
-	return panelButton(c, id, title, title, icon, width, 58, false, false)
+func touch(id, title string, width float32, icon string) ui.Element {
+	return panelButton(id, title, title, icon, width, 58, false, false)
 }
 
-func iconButton(c *ui.Context, id, title, icon string, size float32, primary bool) bool {
-	return panelButton(c, id, "", title, icon, size, size, primary, true)
+func touchAction(id, title string, width float32, icon string, click func()) {
+	touch(id, title, width, icon).OnClick(click)
 }
 
-func panelButton(c *ui.Context, id, title, accessible, icon string, width, height float32, primary, round bool) bool {
+func iconButton(id, title, icon string, size float32, primary bool) ui.Element {
+	return panelButton(id, "", title, icon, size, size, primary, true)
+}
+
+func panelButton(id, title, accessible, icon string, width, height float32, primary, round bool) ui.Element {
 	radius := float32(13)
 	if round {
 		radius = height / 2
 	}
-	button := ui.ButtonBase(c.Key(id)).Width(width).Height(height).Radius(radius)
-	pressed := button.Pressed()
-	for _, finger := range button.Touches() {
-		if (finger.Phase == ui.TouchBegan || finger.Phase == ui.TouchMoved || finger.Phase == ui.TouchStationary) &&
-			finger.X >= 0 && finger.X < width && finger.Y >= 0 && finger.Y < height {
-			pressed = true
-		}
-	}
 	foreground := ink
-	depth := float32(0)
 	fill := controlSurface
+	pressedFill := s.Hex("#353e58")
 	if primary {
-		fill, foreground = mint, ui.Hex("#101728")
+		fill, foreground = mint, s.Hex("#101728")
+		pressedFill = s.Hex("#829cf2")
 	} else if round {
-		fill = ui.RGBA(0, 0, 0, 0)
+		fill = s.RGBA(0, 0, 0, 0)
 	}
-	switch {
-	case pressed:
-		depth = 2
-		if primary {
-			fill = ui.Hex("#829cf2")
-		} else {
-			fill = ui.Hex("#353e58")
-		}
-	case button.Hovered():
-		if !primary {
-			fill = controlSurface
-		}
-	}
-	button.Background(fill)
-	depth = button.AnimateTo("press-depth", depth, ui.Animation{Duration: 90 * time.Millisecond})
-	button.Role(ui.RoleButton).Label(accessible).Children(func() {
-		ui.Row(c).Gap(7).AlignItems(ui.Center).Translate(0, depth).Children(func() {
+	fingerDown := ui.NewSignal(false)
+	button := ui.ButtonBase().Key(id).Style(s.Width(width), s.Height(height), s.Radius(radius),
+		s.Background(func() s.Color {
+			if fingerDown.Get() {
+				return pressedFill
+			}
+			return fill
+		}),
+		s.Pressed(s.Background(pressedFill), s.Y(2))).
+		OnTouch(func(finger ui.Touch) {
+			fingerDown.Set((finger.Phase == ui.TouchBegan || finger.Phase == ui.TouchMoved) && finger.X >= 0 &&
+				finger.X < width && finger.Y >= 0 && finger.Y < height)
+		})
+	return button.Role(ui.RoleButton).Label(accessible).Children(func() {
+		ui.Row().Style(s.Gap(7), s.Align(s.Center), s.Y(func() float32 {
+			if fingerDown.Get() {
+				return 2
+			}
+			return 0
+		})).Children(func() {
 			if glyph := controlIcons[icon]; glyph != nil {
 				size := float32(21)
 				if primary && title == "" {
 					size = 29
 				}
-				ui.Icon(c, glyph).FontSize(size).TextColor(foreground)
+				ui.Icon(glyph).Style(s.FontSize(size), s.TextColor(foreground))
 			}
 			if title != "" {
-				label(c, title, 20, foreground).SingleLine()
+				label(title, 20, foreground).Style(s.SingleLine(true))
 			}
 		})
 	})
-	return button.Clicked()
 }

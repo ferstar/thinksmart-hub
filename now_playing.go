@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
 )
@@ -42,11 +43,10 @@ func (s musicStatus) active() bool {
 
 type musicPanel struct {
 	sync.Mutex
-	status    musicStatus
-	art       *ui.Bitmap
-	notice    string
-	commands  chan musicRequest
-	lastTouch time.Time
+	status   musicStatus
+	art      *ui.Bitmap
+	notice   string
+	commands chan musicRequest
 }
 
 type musicRequest struct {
@@ -226,48 +226,26 @@ func (m *musicPanel) send(command musicRequest) {
 	}
 }
 
-func (m *musicPanel) scrub(c *ui.Context, status musicStatus, width float32) int64 {
+func (m *musicPanel) scrub(status musicStatus, width float32) int64 {
 	position := status.Position
-	bar := ui.ButtonBase(c.Key("music-progress")).Width(width).Height(32).
+	bar := ui.ButtonBase().Key("music-progress").Style(style.Width(width), style.Height(32)).
 		Role(ui.RoleSlider).Label("播放进度").Range(0, float64(status.Duration), float64(status.Position))
 	dragging := false
 	trackWidth := max(1, width-16)
 	seekAt := func(x float32) int64 {
 		return int64(float64(status.Duration) * float64(min(1, max(0, (x-8)/trackWidth))))
 	}
-	seek := func(target int64) {
-		position = target
-		m.send(musicRequest{"seek", strconv.FormatInt(target, 10), status.TrackID})
-	}
 	if status.Duration > 0 {
-		x, _, _ := bar.PointerPosition()
-		_, _, dragging = bar.Dragged()
-		_, _, released := bar.DragEnded()
-		clicked := bar.Clicked()
-		for _, finger := range bar.Touches() {
-			m.lastTouch = time.Now()
-			switch finger.Phase {
-			case ui.TouchBegan, ui.TouchMoved, ui.TouchStationary:
-				position, dragging = seekAt(finger.X), true
-			case ui.TouchEnded:
-				seek(seekAt(finger.X))
-			}
-			break
-		}
-		if time.Since(m.lastTouch) > 200*time.Millisecond {
-			switch {
-			case clicked || released:
-				seek(seekAt(x))
-			case dragging:
-				position = seekAt(x)
-			}
-		}
-	}
-	ratio := float32(0)
-	if status.Duration > 0 {
-		ratio = min(1, max(0, float32(position)/float32(status.Duration)))
+		sliderGesture(bar, func(x float32) { position = seekAt(x); dragging = true; bar.Repaint() }, func(x float32) {
+			position = seekAt(x)
+			m.send(musicRequest{"seek", strconv.FormatInt(position, 10), status.TrackID})
+		})
 	}
 	bar.Draw(func(p *ui.Painter, r ui.Rect) {
+		ratio := float32(0)
+		if status.Duration > 0 {
+			ratio = min(1, max(0, float32(position)/float32(status.Duration)))
+		}
 		color, radius := mint, float32(7)
 		if dragging {
 			color, radius = ink, 9
@@ -284,13 +262,13 @@ func musicTime(ms int64) string {
 	return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
 }
 
-func renderMusicLyrics(c *ui.Context, status musicStatus) {
+func renderMusicLyrics(status musicStatus) {
 	if len(status.Lyrics) == 0 {
 		message := "正在加载歌词"
 		if status.LyricsLoaded {
 			message = "暂无同步歌词"
 		}
-		label(c, message, 18, mutedInk)
+		label(message, 18, mutedInk)
 		return
 	}
 	index, exact := slices.BinarySearchFunc(status.Lyrics, status.Position, func(line musicLine, ms int64) int {
@@ -314,55 +292,54 @@ func renderMusicLyrics(c *ui.Context, status musicStatus) {
 		if row == index {
 			size, color = 25, mint
 		}
-		label(c, text, size, color).FillWidth().MaxLines(1)
+		label(text, size, color).Style(style.Width(style.Fill), style.MaxLines(1))
 	}
 }
 
-func (m *musicPanel) view(c *ui.Context, status musicStatus, art *ui.Bitmap, notice string, width, height float32) {
-	ui.Column(c).Width(width).Height(height).Padding(27).Gap(10).Radius(32).
-		Background(surface).Border(1, divider).Children(func() {
+func (m *musicPanel) view(status musicStatus, art *ui.Bitmap, notice string, width, height float32) {
+	ui.Column().Style(style.Width(width), style.Height(height), style.Padding(27), style.Gap(10), style.Radius(32), style.Background(surface), style.BorderWidth(1), style.BorderColor(divider)).Children(func() {
 		title := map[string]string{"playing": "正在播放", "paused": "音乐已暂停", "loading": "正在加载音乐"}[status.State]
-		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, controlIcons["music"]).FontSize(18).TextColor(mint)
-			label(c, title, 17, mint)
+		ui.Row().Style(style.Gap(7), style.Align(style.Center)).Children(func() {
+			ui.Icon(controlIcons["music"]).Style(style.FontSize(18), style.TextColor(mint))
+			label(title, 17, mint)
 		})
 		artSize := max(float32(56), min(170, height*.30))
-		ui.Row(c).FillWidth().Gap(22).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(22), style.Align(style.Center)).Children(func() {
 			if art != nil {
-				ui.Image(c.Key("music-cover"), art).Size(artSize, artSize).Fit(ui.Cover).Radius(20)
+				ui.Image(art).Fit(ui.Cover).Key("music-cover").Style(style.Width(artSize), style.Height(artSize), style.Radius(20))
 			} else {
-				ui.Box(c).Size(artSize, artSize).Radius(20).Background(controlSurface).Center().Children(func() {
-					ui.Icon(c, controlIcons["music"]).FontSize(45).TextColor(mint)
+				ui.Box().Style(style.Width(artSize), style.Height(artSize), style.Radius(20), style.Background(controlSurface), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Icon(controlIcons["music"]).Style(style.FontSize(45), style.TextColor(mint))
 				})
 			}
-			ui.Column(c).Grow(1).Gap(5).Children(func() {
-				label(c, status.Title, 34, ink).Bold().FillWidth().MaxLines(2)
-				label(c, status.Artist, 20, mutedInk).FillWidth().MaxLines(1)
+			ui.Column().Style(style.Grow(1), style.Gap(5)).Children(func() {
+				label(status.Title, 34, ink).Style(style.FontWeight(style.Bold), style.Width(style.Fill), style.MaxLines(2))
+				label(status.Artist, 20, mutedInk).Style(style.Width(style.Fill), style.MaxLines(1))
 				if status.Album != "" {
-					label(c, status.Album, 17, mutedInk).FillWidth().MaxLines(1)
+					label(status.Album, 17, mutedInk).Style(style.Width(style.Fill), style.MaxLines(1))
 				}
 			})
 		})
-		ui.Column(c).FillWidth().Grow(1).Gap(10).Justify(ui.Center).Children(func() { renderMusicLyrics(c, status) })
-		position := m.scrub(c, status, max(float32(1), width-56))
-		ui.Row(c).FillWidth().Children(func() {
-			label(c, musicTime(position), 16, mutedInk)
-			ui.Spacer(c)
+		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Gap(10), style.Justify(style.Center)).Children(func() { renderMusicLyrics(status) })
+		position := m.scrub(status, max(float32(1), width-56))
+		ui.Row().Style(style.Width(style.Fill)).Children(func() {
+			label(musicTime(position), 16, mutedInk)
+			ui.Spacer()
 			if strings.TrimSpace(notice) != "" {
-				label(c, notice, 16, mint)
-				ui.Spacer(c)
+				label(notice, 16, mint)
+				ui.Spacer()
 			}
 			duration := "—"
 			if status.Duration > 0 {
 				duration = musicTime(status.Duration)
 			}
-			label(c, duration, 16, mutedInk)
+			label(duration, 16, mutedInk)
 		})
 		action, caption, icon := "pause", "暂停", "pause"
 		if status.State == "paused" {
 			action, caption, icon = "resume", "播放", "play"
 		}
-		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(16), style.Align(style.Center)).Children(func() {
 			modeAction, modeTitle, modeIcon := "single", "顺序循环", "repeat"
 			switch status.Mode {
 			case "single":
@@ -370,23 +347,23 @@ func (m *musicPanel) view(c *ui.Context, status musicStatus, art *ui.Bitmap, not
 			case "shuffle":
 				modeAction, modeTitle, modeIcon = "sequential", "随机播放", "shuffle"
 			}
-			if iconButton(c, "music-mode", modeTitle, modeIcon, 48, false) {
+			iconButton("music-mode", modeTitle, modeIcon, 48, false).OnClick(func() {
 				m.send(musicRequest{Command: "mode", Query: modeAction})
-			}
-			ui.Spacer(c)
-			if iconButton(c, "music-previous", "上一首", "previous", 56, false) {
+			})
+			ui.Spacer()
+			iconButton("music-previous", "上一首", "previous", 56, false).OnClick(func() {
 				m.send(musicRequest{Command: "previous"})
-			}
-			if iconButton(c, "music-toggle", caption, icon, 76, true) {
+			})
+			iconButton("music-toggle", caption, icon, 76, true).OnClick(func() {
 				m.send(musicRequest{Command: action})
-			}
-			if iconButton(c, "music-next", "下一首", "next", 56, false) {
+			})
+			iconButton("music-next", "下一首", "next", 56, false).OnClick(func() {
 				m.send(musicRequest{Command: "next"})
-			}
-			ui.Spacer(c)
-			if iconButton(c, "music-stop", "停止", "stop", 48, false) {
+			})
+			ui.Spacer()
+			iconButton("music-stop", "停止", "stop", 48, false).OnClick(func() {
 				m.send(musicRequest{Command: "stop"})
-			}
+			})
 		})
 	})
 }

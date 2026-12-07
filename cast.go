@@ -6,8 +6,6 @@ import (
 	"os/exec"
 	"strings"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
 type castStatus struct {
@@ -61,7 +59,7 @@ func (p *voicePanel) toggleCast(enabled bool) {
 	}()
 }
 
-func (p *voicePanel) castBadge(c *ui.Context, s castStatus) {
+func (p *voicePanel) castBadge(s castStatus) {
 	title := "投屏"
 	switch {
 	case s.busy:
@@ -71,7 +69,8 @@ func (p *voicePanel) castBadge(c *ui.Context, s castStatus) {
 	case s.enabled:
 		title = "投屏部分可用"
 	}
-	if s.known && panelButton(c, "cast", title, "投屏：ThinkSmart AirPlay / ThinkSmart DLNA", "cast", 156, 44, s.airplay && s.dlna, true) && !s.busy {
-		p.toggleCast(!s.enabled)
+	if s.known {
+		panelButton("cast", title, "投屏：ThinkSmart AirPlay / ThinkSmart DLNA", "cast", 156, 44, s.airplay && s.dlna, true).
+			Disabled(s.busy).OnClick(func() { p.toggleCast(!s.enabled) })
 	}
 }
