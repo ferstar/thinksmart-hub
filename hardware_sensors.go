@@ -60,10 +60,11 @@ func orientation(a acceleration) (int, bool) {
 		return 0, true
 	}
 	if y >= 340 && y > max(x, z)+130 {
+		// The sensor's Y direction is opposite the MyGo portrait rotation.
 		if a[1] < 0 {
-			return -90, true
+			return 90, true
 		}
-		return 90, true
+		return -90, true
 	}
 	return 0, false
 }

@@ -17,14 +17,23 @@ func TestMotionFilter(t *testing.T) {
 	if angle, knock := step(portrait, 40*time.Millisecond); angle != 0 || knock {
 		t.Fatal("rotated on an unconfirmed sample")
 	}
-	if angle, knock := step(portrait, time.Second); angle != 90 || knock {
+	if angle, knock := step(portrait, time.Second); angle != -90 || knock {
 		t.Fatal("stable portrait did not rotate")
 	}
-	if angle, knock := step(acceleration{310, 320, 20}, 40*time.Millisecond); angle != 90 || knock {
+	if angle, knock := step(acceleration{310, 320, 20}, 40*time.Millisecond); angle != -90 || knock {
 		t.Fatal("diagonal movement should keep the current orientation")
 	}
+	reversePortrait := acceleration{0, -480, 20}
+	if angle, knock := step(reversePortrait, 40*time.Millisecond); angle != -90 || knock {
+		t.Fatal("reversed portrait should still be debounced")
+	}
+	if angle, knock := step(reversePortrait, time.Second); angle != 90 || knock {
+		t.Fatal("negative Y gravity should rotate to +90 degrees")
+	}
 	step(landscape, 40*time.Millisecond)
-	step(landscape, time.Second)
+	if angle, knock := step(landscape, time.Second); angle != 0 || knock {
+		t.Fatal("landscape should remain at zero degrees")
+	}
 	step(landscape, 300*time.Millisecond)
 	peak := acceleration{480, 0, 200}
 	if _, knock := step(peak, 40*time.Millisecond); knock {
