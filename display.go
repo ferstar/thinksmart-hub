@@ -18,6 +18,7 @@ import (
 )
 
 type panelState struct {
+	speaker                     speakerStatus
 	wifi, bluetooth             string
 	microphone                  micStatus
 	alarm, weather              string
@@ -379,6 +380,7 @@ func runDisplay(ctx context.Context, stop context.CancelFunc) {
 		go panel.music.run(ctx, win.Invalidate)
 		go refreshWeather(ctx)
 		go pollDeviceStatus(ctx)
+		go btSpeaker.run(ctx, &panel)
 		go panel.watchVolume(ctx)
 		panel.watchVolumeKeys(ctx)
 		go func() {

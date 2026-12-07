@@ -97,7 +97,7 @@ func (s *settingsPanel) view(c *ui.Context, p *voicePanel, panel panelState) {
 			case s.tab == "model":
 				s.modelView(c, p)
 			default:
-				s.bluetoothView(c, p)
+				s.bluetoothView(c, p, panel.speaker)
 			}
 		})
 		p.deviceControls(c, panel)
@@ -260,7 +260,23 @@ func (s *settingsPanel) passwordView(c *ui.Context, p *voicePanel) {
 	})
 }
 
-func (s *settingsPanel) bluetoothView(c *ui.Context, p *voicePanel) {
+func (s *settingsPanel) bluetoothView(c *ui.Context, p *voicePanel, speaker speakerStatus) {
+	name := speaker.Name
+	if name == "" {
+		name = "ThinkSmart View"
+	}
+	detail, action := name+" · 不可发现", "允许配对"
+	if speaker.Seconds > 0 {
+		detail, action = fmt.Sprintf("%s · 可发现 %d 秒", name, speaker.Seconds), "停止配对"
+	}
+	if speaker.Phone != "" {
+		detail += " · 已连接 " + speaker.Phone
+	}
+	settingsRow(c, "蓝牙音箱模式", detail, func() {
+		if speaker.Available && touch(c, "bt-speaker", action, 145, "bt") && s.result == nil {
+			s.run(p, action, func(context.Context) error { return btSpeaker.window(speaker.Seconds == 0) })
+		}
+	})
 	title, button, power := "蓝牙已关闭", "开启", "on"
 	if s.status.btPower {
 		title, button, power = "蓝牙已开启", "关闭", "off"
