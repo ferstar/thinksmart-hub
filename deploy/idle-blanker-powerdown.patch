@@ -1,0 +1,192 @@
+--- idle-blanker.py
++++ idle-blanker.py
+@@ -31,6 +31,7 @@
+ import signal
+ import logging
+ import subprocess
++import struct
+ import json
+ from pathlib import Path
+
+@@ -38,6 +39,9 @@
+ POLL_INTERVAL   = 0.2      # a wake word must light the screen before the chime ends
+ HINT_PATH       = Path(os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000")) / "thinksmart-screen.json"
+ BACKLIGHT_PATH  = "/sys/class/backlight/backlight/brightness"
++BACKLIGHT_POWER = "/sys/class/backlight/backlight/bl_power"
++POWERDOWN = os.environ.get("THINKSMART_BACKLIGHT_POWERDOWN") == "1"
++INPUT_EVENT = struct.Struct("@llHHi")
+ MAX_BRIGHTNESS  = 4095
+ MIN_BRIGHTNESS  = 3800     # never go below ~93% in auto mode (WLED minimum ~1200)
+ # Blanking value: must be non-zero on Plasma 6 — writing 0 causes KWin 6 to disable
+@@ -94,18 +98,25 @@
+         return None
+
+
+-def set_brightness(val):
++def write_backlight(path, val):
+     try:
+-        Path(BACKLIGHT_PATH).write_text(str(val) + "\n")
++        Path(path).write_text(str(val) + "\n")
+         return True
+     except PermissionError:
+-        r = subprocess.run(["sudo", "tee", BACKLIGHT_PATH],
++        try:
++            subprocess.run(["sudo", "-n", "tee", path],
+                            input=str(val) + "\n", text=True,
+-                           capture_output=True, timeout=2)
+-        return r.returncode == 0
+-    except Exception as e:
+-        logger.warning(f"set_brightness({val}) failed: {e}")
+-        return False
++                           capture_output=True, timeout=2, check=True)
++            return True
++        except (OSError, subprocess.SubprocessError) as e:
++            logger.warning("Cannot write %s to %s: %s", val, path, e)
++    except OSError as e:
++        logger.warning("Cannot write %s to %s: %s", val, path, e)
++    return False
++
++
++def set_brightness(val):
++    return write_backlight(BACKLIGHT_PATH, val)
+
+
+ def read_hint(last_mtime):
+@@ -138,14 +149,17 @@
+         time.sleep(timeout)
+         return False
+     r, _, _ = select.select(fds, [], [], timeout)
+-    if r:
+-        for fd in r:
+-            try:
+-                os.read(fd, 4096)
+-            except Exception:
+-                pass
+-        return True
+-    return False
++    had_input = False
++    for fd in r:
++        try:
++            data = os.read(fd, INPUT_EVENT.size * 128)
++        except OSError:
++            continue
++        for _, _, kind, code, value in INPUT_EVENT.iter_unpack(data):
++            # Key press/repeat, hardware switch change, or a new touch contact.
++            if (kind == 1 and value > 0) or kind == 5 or (kind == 3 and code == 0x39 and value >= 0):
++                had_input = True
++    return had_input
+
+
+ def run():
+@@ -161,7 +175,7 @@
+     hint_mtime    = None
+     hint_seq      = None
+     blank_seq = 0
+-    blank_now_at = 0.0
++    saved_brightness = None
+     hold          = False          # a voice conversation is going: never blank
+     dim           = False          # the voice client's sleep hours
+     manual        = None           # the user's backlight level (hint "brightness"), None: auto
+@@ -171,18 +185,42 @@
+     def handle_signal(sig, frame):
+         logger.info("Signal — restoring brightness and exiting")
+         if blanked:
+-            set_brightness(target_brightness)
++            wake("Shutdown")
+         sys.exit(0)
+
+     signal.signal(signal.SIGTERM, handle_signal)
+     signal.signal(signal.SIGINT, handle_signal)
+
+     def wake(why):
+-        nonlocal blanked, last_wake
+-        logger.info(f"{why} — restoring brightness")
++        nonlocal blanked, last_wake, saved_brightness
++        level = saved_brightness if saved_brightness is not None and manual is None else awake_brightness()
++        if dim:
++            level = min(DIM_BRIGHTNESS, level)
++        if not set_brightness(level):
++            return
++        if POWERDOWN and not write_backlight(BACKLIGHT_POWER, 0):
++            # Return to the blank state so the next wake input can retry.
++            set_brightness(0)
++            return
++        logger.info("%s — restored brightness to %s", why, level)
+         last_wake = time.monotonic()
+-        set_brightness(awake_brightness())
+         blanked = False
++        saved_brightness = None
++
++    def blank():
++        nonlocal blanked, saved_brightness
++        current = get_brightness()
++        saved_brightness = current if current is not None and current > BLANK_BRIGHTNESS else None
++        if POWERDOWN:
++            if not write_backlight(BACKLIGHT_POWER, 4):
++                return
++            if not set_brightness(0):
++                write_backlight(BACKLIGHT_POWER, 0)
++                return
++        elif not set_brightness(BLANK_BRIGHTNESS):
++            return
++        blanked = True
++        logger.info("Screen blanked (hardware powerdown=%s)", POWERDOWN)
+
+     def awake_brightness():
+         if manual is not None:
+@@ -218,17 +256,17 @@
+                 hold = False
+                 if not blanked:
+                     logger.info("Voice client: blank_now")
+-                    set_brightness(BLANK_BRIGHTNESS)
+-                    blanked = True
+-                    last_input = time.monotonic() - timeout - 1
+-                    blank_now_at = time.monotonic()
++                    blank()
++                    had_input = False  # The same event batch may have initiated screen-off.
++                    if blanked:
++                        last_input = time.monotonic() - timeout - 1
+             if hint.get("seq") != hint_seq:
+                 hint_seq = hint.get("seq")
+                 last_input = time.monotonic()
+                 hold = bool(hint.get("hold"))
+                 timeout = idle_timeout if hold else int(hint.get("after", idle_timeout))
+                 logger.info(f"Voice client: hold={hold} timeout={timeout}s")
+-                if blanked and (hint.get("poke") is True or time.monotonic() - blank_now_at >= 5.0):
++                if blanked and (hint.get("poke") is True or hold):
+                     wake("Voice client")
+
+         if had_input:
+@@ -242,19 +280,10 @@
+
+         # External restore (e.g. proximity daemon)
+         if blanked and brightness is not None and brightness > BLANK_BRIGHTNESS:
+-            logger.info("Screen restored externally — resetting idle timer")
+             last_input = time.monotonic()
+-            last_wake  = time.monotonic()
+-            if dim or manual is not None:
+-                # screen-wake / proximity restore full brightness; sleep hours or the user's level win
+-                set_brightness(awake_brightness())
+-            else:
+-                try:
+-                    open("/tmp/user_brightness", "w").write(str(brightness))
+-                except Exception:
+-                    pass
++            timeout = idle_timeout
++            wake("External brightness restore")
+             idle_secs = 0
+-            blanked   = False
+
+         if not blanked:
+             # ALS auto-brightness while screen is on (not in the sleep hours or at the user's level)
+@@ -277,9 +306,7 @@
+             # Blank on idle (never during a voice conversation, nor with the user's screen-off off)
+             if not hold and idle_timeout and idle_secs >= timeout:
+                 logger.info(f"Idle for {idle_secs:.1f}s — blanking screen")
+-                if set_brightness(BLANK_BRIGHTNESS):
+-                    logger.info("Screen blanked")
+-                    blanked = True
++                blank()
+
+
+ if __name__ == "__main__":

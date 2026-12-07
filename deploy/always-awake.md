@@ -5,3 +5,5 @@
 用户桌面的 `org.gnome.settings-daemon.plugins.power` 已将 `sleep-inactive-{ac,battery}-type`、`lid-close-{ac,battery}-action` 和 `power-button-action` 设置为 `nothing`，两个空闲超时为 0；`idle-dim`、`ambient-enabled` 和 `power-saver-profile-on-low-battery` 均为 false。`sm.puri.phosh enable-suspend` 为 false，`org.gnome.desktop.session idle-delay` 为 0。当前 NetworkManager 无线连接的 `802-11-wireless.powersave` 为 2（禁用）。
 
 `idle-blanker-timeout.patch` 使设备的 `/usr/local/bin/idle-blanker.py` 支持 `THINKSMART_IDLE_TIMEOUT`。用户单元 `idle-blanker.service` 通过 `always-awake-blanker.conf` 将默认超时设为 0，继续处理主动熄屏、亮屏和亮度指令。配置文件安装后通过 `systemctl --user daemon-reload` 和重启单元加载。
+
+ThinkSmart Weston 的硬件熄屏需要在已应用 timeout 和 poke 补丁的 idle-blanker.py 上应用 `idle-blanker-powerdown.patch`，并将 `idle-blanker-backlight.conf` 放入用户服务的 `idle-blanker.service.d/`。重载用户 systemd 后重启 idle-blanker。熄屏时设置 `bl_power=4` 和 `brightness=0`。触摸、按键或语音唤醒后先恢复亮度再开启背光。

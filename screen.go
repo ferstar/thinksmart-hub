@@ -103,7 +103,11 @@ func updateScreen(action, value string) error {
 			state["dim"] = false
 		}
 		state["seq"] = seq
-		state["poke"] = true
+		if action == "brightness" {
+			delete(state, "poke")
+		} else {
+			state["poke"] = true
+		}
 	default:
 		return errors.New("invalid screen action")
 	}
