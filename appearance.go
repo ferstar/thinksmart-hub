@@ -10,6 +10,7 @@ var controlIcons = makeControlIcons()
 
 func makeControlIcons() map[string]*ui.SVG {
 	paths := map[string]string{
+		"cast":       `<path d="M3 9V5h18v14h-5M3 12a7 7 0 0 1 7 7m-7-3a3 3 0 0 1 3 3m-3 0h.1"/>`,
 		"settings":   `<circle cx="12" cy="12" r="3"/><path d="m10 3-.6 2.2-2 .9-2.1-.9-2 3.5 1.7 1.5v2.5l-1.7 1.5 2 3.5 2.1-.9 2 .9.6 2.3h4l.6-2.3 2-.9 2.1.9 2-3.5-1.7-1.5v-2.5l1.7-1.5-2-3.5-2.1.9-2-.9L14 3z"/>`,
 		"screen":     `<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4m5-13-6 5"/>`,
 		"sun":        `<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>`,

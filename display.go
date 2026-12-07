@@ -18,6 +18,7 @@ import (
 )
 
 type panelState struct {
+	cast                        castStatus
 	voiceAudioBusy              bool
 	speaker                     speakerStatus
 	wifi, bluetooth             string
@@ -214,8 +215,8 @@ func (p *voicePanel) view(c *ui.Context) {
 	weekdays := [...]string{"日", "一", "二", "三", "四", "五", "六"}
 	states := map[string]string{"starting": "正在准备", "idle": "待机", "listening": "正在聆听", "thinking": "正在思考", "speaking": "正在回答", "followup": "等待续聊"}
 	w, h := c.Size()
-	pad := max(float32(22), min(w*.045, 60))
-	clockSize := max(float32(55), min(h*.185, 148))
+	pad := max(float32(12), min(w*.016, 20))
+	clockSize := max(float32(55), min(h*.205, 162))
 	contentHeight := max(160, h-2*pad-63)
 	if s.microphone.muted() {
 		contentHeight -= 71
@@ -238,6 +239,7 @@ func (p *voicePanel) view(c *ui.Context) {
 	ui.Column(c).Fill().Padding(pad).Gap(15).Background(background).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(13).Children(func() {
 			ui.Spacer(c)
+			p.castBadge(c, s.cast)
 			if deviceStatusBar(c, s) {
 				p.quickOpen = !p.quickOpen
 				p.invalidate()
@@ -392,6 +394,7 @@ func runDisplay(ctx context.Context, stop context.CancelFunc) {
 			defer ticker.Stop()
 			for {
 				panel.refresh(ctx)
+				panel.refreshCast(ctx)
 				if minute := time.Now().Unix() / 60; minute != lastMinute {
 					lastMinute = minute
 					win.Invalidate()

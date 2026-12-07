@@ -1,0 +1,12 @@
+[Unit]
+Description=ThinkSmart AirPlay receiver
+PartOf=dim-cast.target
+After=pipewire-pulse.service
+Wants=pipewire-pulse.service
+
+[Service]
+Environment=WAYLAND_DISPLAY=dim-display PULSE_SINK=dim_aec_sink
+ExecStartPre=/usr/bin/timeout 30 /bin/sh -c 'until test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; do sleep 0.5; done'
+ExecStart=/usr/bin/uxplay -n "ThinkSmart AirPlay" -nh -s 1280x800 -vs waylandsink -as pulsesink -fs
+Restart=on-failure
+RestartSec=5

@@ -1,0 +1,6 @@
+[Unit]
+Description=ThinkSmart LAN casting receivers
+Wants=dim-airplay.service dim-dlna.service
+
+[Install]
+WantedBy=default.target
