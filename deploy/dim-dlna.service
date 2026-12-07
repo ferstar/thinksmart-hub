@@ -7,6 +7,6 @@ Wants=pipewire-pulse.service
 [Service]
 Environment=WAYLAND_DISPLAY=dim-display PULSE_SINK=dim_aec_sink
 ExecStartPre=/usr/bin/timeout 30 /bin/sh -c 'until test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; do sleep 0.5; done'
-ExecStart=/usr/bin/gmediarender --interface-name=wlan0 --port=49494 --uuid=067a1991-1a89-4cf9-999a-9b84ff6196d2 --friendly-name="ThinkSmart DLNA" --gstout-audiosink=pulsesink --gstout-audiodevice=dim_aec_sink --gstout-videopipe="waylandsink fullscreen=true" --logfile=stderr
+ExecStart=/usr/local/bin/gmediarender --interface-name=wlan0 --port=49494 --uuid=067a1991-1a89-4cf9-999a-9b84ff6196d2 --friendly-name="ThinkSmart DLNA" --gstout-audiosink=pulsesink --gstout-audiodevice=dim_aec_sink --gstout-videopipe="waylandsink fullscreen=true" --logfile=stderr
 Restart=on-failure
 RestartSec=5
