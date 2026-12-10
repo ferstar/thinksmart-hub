@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"log"
+	"os"
 	"strings"
 	"time"
 
@@ -13,10 +14,14 @@ import (
 )
 
 func lanTranscript(ctx context.Context, samples []float32) (string, error) {
+	url := strings.TrimSpace(os.Getenv("DIM_ASR_URL"))
+	if url == "" {
+		return "", errors.New("LAN ASR address not configured")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 950*time.Millisecond)
 	defer cancel()
 	dial := websocket.Dialer{HandshakeTimeout: 220 * time.Millisecond}
-	conn, res, err := dial.DialContext(ctx, setting("DIM_ASR_URL", "ws://192.0.2.20:8765/ws/asr"), nil)
+	conn, res, err := dial.DialContext(ctx, url, nil)
 	if err != nil {
 		if res != nil {
 			res.Body.Close()
