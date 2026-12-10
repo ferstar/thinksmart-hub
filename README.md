@@ -27,6 +27,12 @@
 
 若 `dimcode` 缺失、模型配置无效或 ACP 初始化失败，Hub 会写入 `ACP init failed` 并退出，由 systemd 重试。已经运行的会话遇到 ACP 断开时，下一次需要对话的请求会尝试重连。本机快捷指令可以在会话运行期间先于后端执行。独立的 AirPlay 和 DLNA 接收器仍可运行。
 
+## 音乐播放依赖
+
+本机音乐与语音播歌使用基于 v0.1.26 的定制 MyGo Music。它提供播放状态、进度和播放模式，也负责语音会话期间的暂停和恢复。音乐服务与 Hub 使用同一用户运行，Hub 通过 `$XDG_RUNTIME_DIR/mygo-music-voice.sock` 发送 JSON 请求。 [MyGo Music 语音控制分支](https://github.com/ferstar/mygo-music/tree/feat/voice-control)
+
+按该分支的说明构建和启动 `mygo-music voice serve`。上线前可以用 `mygo-music voice status` 验证 socket。语音问答、界面和投屏可以独立运行。启用在线音乐时，另行安装并配置对应的音乐插件。
+
 ## 仓库结构
 
 | 路径 | 内容 |
@@ -60,7 +66,7 @@ sha256sum out/thinksmart-hub
 ## 部署到 ThinkSmart View
 
 1. 准备 ARM64 Ubuntu、GTK 4.14+、Weston、PipeWire、WirePlumber 和设备麦克风桥接服务。蓝牙音箱需要 BlueZ，局域网投屏需要 Avahi 和对应接收器。设备用户需要访问 I²C、输入设备和背光接口。
-2. 准备与构建版本匹配的 sherpa-onnx 动态库、KWS、VAD 和 ASR 模型，以及 `dimcode`。使用本地 TTS 或本机音乐时分别准备 Huayan 或 mygo-music。模型和工具的默认路径见 [main.go](cmd/thinksmart-hub/main.go) 和 [speech.go](cmd/thinksmart-hub/speech.go)。
+2. 准备与构建版本匹配的 sherpa-onnx 动态库、KWS、VAD 和 ASR 模型，以及 `dimcode`。使用本地 TTS 或本机音乐时分别准备 Huayan 或[定制 MyGo Music](#音乐播放依赖)。模型和工具的默认路径见 [main.go](cmd/thinksmart-hub/main.go) 和 [speech.go](cmd/thinksmart-hub/speech.go)。
 3. 把构建产物安装到 `/usr/local/bin/thinksmart-hub`，用 `ldd /usr/local/bin/thinksmart-hub` 检查链接。把 AEC 脚本安装到 `~/.local/libexec/dim-audio.py`。已有安装升级时保留配置、记忆和相册。
 4. 按用途安装下表中的单元。投屏接收器的安装、音频参数和局域网发现见 [投屏部署说明](docs/casting.md)。
 
