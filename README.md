@@ -23,7 +23,7 @@
 
 ## dim Agent 依赖
 
-`dim` 是对话后端，需要另外安装。Hub 在 PATH 中启动 `dimcode acp`，通过标准输入和输出交换 ACP JSON-RPC 消息，使用本机的 `model.json`、语音工作区和会话状态。对话回复、模型调用和 Agent 工具由 dim 处理。Hub 管理本地唤醒、ASR、TTS、界面和硬件。LAN ASR、独立 HTTP 服务、Edge TTS 和投屏接收器各自按设备部署，Hub 的 ACP 接口无需配置 HTTP 地址。
+`dim` 是对话后端，需要另外安装。 [dimcode 仓库](https://github.com/arcships/dimcode)Hub 在 PATH 中启动 `dimcode acp`，通过标准输入和输出交换 ACP JSON-RPC 消息，使用本机的 `model.json`、语音工作区和会话状态。对话回复、模型调用和 Agent 工具由 dim 处理。Hub 管理本地唤醒、ASR、TTS、界面和硬件。LAN ASR、独立 HTTP 服务、Edge TTS 和投屏接收器各自按设备部署，Hub 的 ACP 接口无需配置 HTTP 地址。
 
 若 `dimcode` 缺失、模型配置无效或 ACP 初始化失败，Hub 会写入 `ACP init failed` 并退出，由 systemd 重试。已经运行的会话遇到 ACP 断开时，下一次需要对话的请求会尝试重连。本机快捷指令可以在会话运行期间先于后端执行。独立的 AirPlay 和 DLNA 接收器仍可运行。
 
