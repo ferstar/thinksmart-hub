@@ -1,76 +1,91 @@
 # ThinkSmart Hub
 
-ThinkSmart Hub 把联想 ThinkSmart View 变成可本地唤醒的语音助手、触屏仪表盘和局域网音箱。应用以 Go 编写，界面使用 MyGo v1.0.0-beta.4，通过 Weston 在 1280×800 面板上运行。
+面向联想 ThinkSmart View 的原生智能中枢。用 Go 和 MyGo v1.0 系列把这台 ARM64、2 GB 内存设备做成语音助手、触屏相框和局域网音箱。界面通过 Weston 运行在 1280×800 面板上。
 
-## 架构
+## 功能
 
-- Go 进程用 sherpa-onnx 做本地关键词检测和语音活动检测。语音识别可优先访问局域网 WebSocket，失败后回退到本地 SenseVoice。对话由 `dimcode acp` 处理，回复支持 Edge TTS 和本地 Huayan。
-- PipeWire 处理麦克风、播放与 AEC。MyGo 负责语音状态、相册、音乐、音量和硬件设置。音乐控制通过 mygo-music 的本地 Unix socket。
-- AirPlay 使用 UxPlay，DLNA 使用 GMediaRender。两个接收器和语音助手独立运行。AirPlay 的可选补丁把客户端音量同步到硬件扬声器，保留 GStreamer 单位增益。
-- 用户服务控制应用、AEC 和接收器。Weston、背光控制和 DSP watchdog 由设备上的 systemd 单元管理。
+- **语音助手**　用「小智小智」唤醒。麦克风流式采集，VAD 断句后用 SenseVoice 在本地识别，也可优先走局域网 ASR。支持连续对话、打断回复，并在语音会话期间暂停本机音乐。
+- **原生界面**　纯色背景、自适应相册和全屏查看。顶部状态栏提供亮度和音量快捷浮层，音量变动弹出 HUD。开启自动旋转后，横竖屏布局和触摸坐标一起切换，Weston 输出方向保持固定。
+- **音频与投屏**　蓝牙 A2DP Sink 支持 Hi-Fi 直通和 AVRCP 绝对音量同步，播放空闲后回到语音 AEC 状态。支持 AirPlay 镜像和音频，以及 DLNA 媒体渲染。AirPlay 发送端可单向同步设备扬声器的音量和静音。[UxPlay 音量同步分支](https://github.com/ferstar/UxPlay/tree/feat/pulse-volume-sync)
+- **传感器与背光**　硬件熄屏写入 `bl_power=4`。VCNL4200 支持接近唤醒和 ALS 暗夜时钟，bma253 支持横竖屏切换和可配置的机身双击动作。硬件设置页显示 CPU、GPU、PMIC 温度。
 
-## 硬件支持
+## 架构与音频路由
 
-| 设备 | 功能 |
+`thinksmart-hub` 管理语音会话、界面和传感器。sherpa-onnx 在设备上做唤醒、VAD 和本地识别，`dimcode acp` 处理对话，Edge TTS 或本地 Huayan 负责回复。音频经 PipeWire 和 WirePlumber 调度，mygo-music 通过本地 Unix socket 接收播放控制。
+
+| 音频来源 | 默认路由 |
 | --- | --- |
-| VCNL4200 | I²C 接近唤醒、ALS 暗夜时钟 |
-| bma253 | 加速度计横竖屏切换、双击动作 |
-| Linux thermal zones | CPU、GPU、PMIC 温度 |
-| 背光与输入设备 | 硬件熄屏、触摸／按键恢复亮度、实体麦克风静音和音量反馈 |
-| BlueZ、PipeWire、WirePlumber | A2DP Sink、AVRCP 绝对音量、蓝牙音频直通 |
+| 本机语音、提示音、DLNA | `dim_aec_sink` → 硬件扬声器。语音通过 `dim_aec_mic` 采集回声消除后的音频 |
+| 蓝牙 A2DP | 播放期间可直通硬件扬声器。语音交互时走 AEC，蓝牙播放空闲一段时间后退出直通 |
+| AirPlay | UxPlay 经缓冲的 PulseAudio 兼容接口直达硬件扬声器。启用同步时由扬声器控制增益，GStreamer 保持单位增益 |
 
-内核需要提供对应驱动和 sysfs 接口，运行用户需要访问 I²C 和输入设备。硬件控制依赖 ThinkSmart View 的设备路径。
+## 仓库结构
 
-## 构建和检查
+| 路径 | 内容 |
+| --- | --- |
+| 根目录 `*.go` | 语音、界面、音频控制和硬件逻辑 |
+| [thinksmart-hub.service](thinksmart-hub.service)、[dim-voice-aec.service](dim-voice-aec.service)、[dim-audio.py](dim-audio.py) | 主程序与 AEC 用户服务及音频脚本 |
+| [deploy/](deploy/) | 投屏和 Weston 单元、设备规则、背光补丁、配置模板和部署说明 |
+| [voice-workspace/](voice-workspace/) | 会话指令和本机记忆模板 |
 
-需要 Go 1.27.3、C 编译器和 CGO。交叉编译 Linux ARM64 时，在 Ubuntu 构建机安装 `gcc-aarch64-linux-gnu`。依赖版本由 [go.mod](go.mod) 和 [go.sum](go.sum) 固定。
+## 构建
+
+构建机需要 Go 1.27.3 和支持 CGO 的 C 工具链。在 Ubuntu 上交叉编译 ARM64 时安装 `gcc-aarch64-linux-gnu`。依赖版本以 [go.mod](go.mod) 和 [go.sum](go.sum) 为准。
 
 ```sh
 go mod tidy
 go vet ./...
 go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.4 vet .
-go test -v ./...
+go test ./...
 
 mkdir -p out
-CGO_ENABLED=1 GOOS=linux GOARCH=arm64 CC=aarch64-linux-gnu-gcc \
-  go build -trimpath -o out/thinksmart-hub .
+CGO_ENABLED=1 GOOS=linux GOARCH=arm64 CC=aarch64-linux-gnu-gcc go build -trimpath -o out/thinksmart-hub .
 file out/thinksmart-hub
 sha256sum out/thinksmart-hub
 ```
 
-设备以前依赖内置的局域网 ASR 地址，并且需要保持现有环境文件时，可在交叉构建命令中额外指定 `-ldflags "-X main.deploymentLANASRURL=ws://asr.example.test:8765/ws/asr"`。运行时显式配置的 `DIM_ASR_URL` 优先。通用发行二进制无需该参数。
+默认构建无需指定 LAN ASR 地址。部署时优先在设备的环境文件中设置 `DIM_ASR_URL`。需要为特定设备提供构建时默认值时，可在交叉编译命令中给 `go build` 加上 `-ldflags "-X main.deploymentLANASRURL=ws://asr.example.test:8765/ws/asr"`。运行时环境变量优先，服务器不可用时回退到本地识别。
 
-在 Linux 构建机上运行单元测试。带语音样本或 PipeWire 路由的集成用例分别需要 `DIM_WAKE_FIXTURE` 和 `DIM_BT_ROUTE_FIXTURE`，缺少对应夹具时会跳过。
-
-## 配置
-
-在设备上把 [环境模板](deploy/dim.env.example) 复制到 `~/.config/dim/env`，按需取消注释并填写自己的设备地址。用受限权限保存实际环境文件和 dimcode 模型配置。
-
-| 位置或变量 | 用途 |
-| --- | --- |
-| `~/.config/dim/model.json` | dimcode provider 和默认模型配置 |
-| `~/.config/dim/keywords.txt` | sherpa-onnx 唤醒词与发音变体，部署模板为 [keywords.txt](deploy/keywords.txt) |
-| `~/.config/dim/voice-settings.json` | 界面保存的语音、熄屏与硬件传感器偏好 |
-| `~/.config/dim/voice-workspace/` | 语音 [AGENTS.md](voice-workspace/AGENTS.md) 和设备本地 `MEMORY.md` |
-| `DIM_ASR_URL` | 可选局域网 ASR WebSocket 地址，留空时使用本地识别 |
-| `DIM_AUDIO_SOURCE` / `DIM_AUDIO_SINK` / `DIM_WAKE_SOURCE` | AEC 输入和输出、关键词检测麦克风 |
-| `DIM_ADMIN_ADDR` | 可选局域网管理站监听地址 |
-| `XDG_RUNTIME_DIR` | 用户 socket 和 screen hint 的运行目录，通常由 systemd 设置 |
-
-设备模型文件和语音、音乐外部服务需单独安装。检查 [main.go](main.go) 中的模型、工具和配置路径是否与设备布局匹配。部署时保留设备当前设置和记忆内容。可选的局域网 ASR launchd [模板](deploy/org.thinksmarthub.dim-asr.plist.example) 和 [共享记忆配置](deploy/nowledge-mem.md) 均需按环境填写。
+带语音样本和 PipeWire 路由的集成用例分别读取 `DIM_WAKE_FIXTURE` 和 `DIM_BT_ROUTE_FIXTURE`，缺少对应夹具时会跳过。
 
 ## 部署到 ThinkSmart View
 
-1. 准备 ARM64 Ubuntu、GTK 4.14+、Weston、PipeWire/WirePlumber、设备麦克风服务、sherpa-onnx 库及模型和 dimcode。把与构建版本匹配的 sherpa-onnx 动态库安装到设备的动态链接器搜索路径，用 `ldd` 检查缺失项。
-2. 安装二进制到 `/usr/local/bin/thinksmart-hub`。将 [dim-audio.py](dim-audio.py) 安装到 `~/.local/libexec/dim-audio.py`，将 [thinksmart-hub.service](thinksmart-hub.service) 和 [dim-voice-aec.service](dim-voice-aec.service) 安装到 `~/.config/systemd/user/`。
-3. 按需准备 [Weston 和 GTK](deploy/mygo-runtime.md)、[硬件熄屏](deploy/always-awake.md)、[投屏](deploy/casting.md) 和 [LAN 管理与本地功能](deploy/local-utilities.md)。`deploy/` 还包含蓝牙规则、提示模板和设备守护进程。
-4. 从旧版改名时，先停用旧语音单元，再将它的本地 drop-in 复制到 `thinksmart-hub.service.d/`。确认新单元启动正常后，移除旧单元、旧 drop-in 和旧可执行文件。保留 `~/.config/dim/` 和用户相册。
+1. 准备 ARM64 Ubuntu、GTK 4.14+、Weston、PipeWire、WirePlumber 和设备麦克风桥接服务。蓝牙音箱需要 BlueZ，局域网投屏需要 Avahi 和对应接收器。设备用户需要访问 I²C、输入设备和背光接口。
+2. 准备与构建版本匹配的 sherpa-onnx 动态库、KWS、VAD 和 ASR 模型，以及 `dimcode`。使用本地 TTS 或本机音乐时分别准备 Huayan 或 mygo-music。模型和工具的默认路径见 [main.go](main.go) 和 [speech.go](speech.go)。
+3. 把构建产物安装到 `/usr/local/bin/thinksmart-hub`，用 `ldd /usr/local/bin/thinksmart-hub` 检查链接。把 AEC 脚本安装到 `~/.local/libexec/dim-audio.py`。已有安装升级时保留配置、记忆和相册。
+4. 按用途安装下表中的单元。投屏接收器的安装、音频参数和局域网发现见 [投屏部署说明](deploy/casting.md)。
 
-5. 作为设备运行用户重新加载 systemd 用户单元，启动并检查语音服务。
+| 范围 | 单元与位置 |
+| --- | --- |
+| 用户服务，`~/.config/systemd/user/` | `thinksmart-hub.service`、`dim-voice-aec.service`。投屏使用 `dim-cast.target`、`dim-airplay.service` 和 `dim-dlna.service` |
+| 系统服务，`/etc/systemd/system/` | [dim-weston.service](deploy/dim-weston.service) 和可选的 [thinksmart-dsp-watchdog.service](deploy/thinksmart-dsp-watchdog.service)。将 [dim-weston.ini](deploy/dim-weston.ini) 安装为 `/etc/dim-weston.ini`。watchdog 的 [Python 脚本](deploy/thinksmart-dsp-watchdog.py) 装到 `/usr/local/libexec/thinksmart-dsp-watchdog.py` |
+| 设备现有用户服务 | `thinksmart-mic.service` 提供麦克风。`idle-blanker.service` 处理背光电源与恢复亮度，见 [背光部署说明](deploy/always-awake.md) |
+
+Weston 和配置就绪后，以设备运行用户执行：
 
 ```sh
 systemctl --user daemon-reload
 systemctl --user enable --now thinksmart-hub.service
 systemctl --user status thinksmart-hub.service dim-voice-aec.service
-tail -n 80 /tmp/thinksmart-hub.log
 ```
+
+需要开启投屏时，可使用面板的「投屏」按钮或运行 `systemctl --user enable --now dim-cast.target`。
+
+## 配置参考
+
+| 配置 | 说明 |
+| --- | --- |
+| [环境模板](deploy/dim.env.example) → `~/.config/dim/env` | 按设备设置 `DIM_ASR_URL`、可选 HTTPS 管理地址 `DIM_ADMIN_ADDR`，以及需要覆盖的音频源和输出 |
+| `~/.config/dim/model.json` | dimcode 的模型提供方与默认模型。在设备上单独配置凭据 |
+| [唤醒词模板](deploy/keywords.txt) → `~/.config/dim/keywords.txt` | 模型 token、发音变体和显示标签 |
+| `~/.config/dim/voice-settings.json` | 界面保存的语音、熄屏、接近唤醒和传感器偏好 |
+| `~/.config/dim/voice-workspace/`、`~/Pictures/` | 对话配置和相册。会话指令及空白记忆见 [voice-workspace/](voice-workspace/) |
+
+可选服务参见 [LAN ASR 启动模板](deploy/org.thinksmarthub.dim-asr.plist.example)、[共享记忆](deploy/nowledge-mem.md) 和 [局域网管理](deploy/local-utilities.md)。
+
+## 排查
+
+- **界面空白或无法启动**　检查 `dim-weston.service`、`WAYLAND_DISPLAY=dim-display` 和 GTK 版本。当前 Weston pixman 配置使用 `MYGO_GPU=0`、`GSK_RENDERER=cairo`，见 [MyGo 运行说明](deploy/mygo-runtime.md)。应用日志在 `/tmp/thinksmart-hub.log`。
+- **熄屏仍有背光或无法亮屏**　核对 `/sys/class/backlight/backlight/` 下的 `brightness`、`actual_brightness`、`bl_power`。熄屏时应为 `0 / 0 / 4`。检查 [idle-blanker 补丁和配置](deploy/always-awake.md) 后，可用 `thinksmart-hub screen status` 查看请求状态。
+- **声音中断或唤醒无响应**　先看实体静音状态和 PipeWire/AEC 用户服务，再用 `journalctl -k -b` 查找 `q6asm_open_write failed` 或 `DSP returned error`。已启用 watchdog 时，可通过 `journalctl -u thinksmart-dsp-watchdog.service` 确认恢复操作是否受启动保护或冷却时间限制。
+- **投屏端搜不到设备**　检查 `dim-airplay.service`、`dim-dlna.service` 和 Avahi，确认发送端和接收端所在网络允许 mDNS 或 SSDP 发现。
