@@ -1,0 +1,259 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f61868d..49e768e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -61,6 +61,14 @@ endif()
+
+ add_executable( uxplay uxplay.cpp )
+ target_link_libraries( uxplay renderers airplay )
++option(PULSE_SINK_VOLUME "Enable opt-in PulseAudio system speaker volume sync" OFF)
++if(PULSE_SINK_VOLUME)
++    find_package(PkgConfig REQUIRED)
++    pkg_check_modules(PULSE_SINK REQUIRED IMPORTED_TARGET libpulse glib-2.0>=2.74)
++    target_sources(uxplay PRIVATE system_volume.c)
++    target_compile_definitions(uxplay PRIVATE PULSE_SINK_VOLUME)
++    target_link_libraries(uxplay PkgConfig::PULSE_SINK)
++endif()
+ if (DBUS_FOUND)
+       target_link_libraries( uxplay ${DBUS_LIBRARY})
+ endif()
+diff --git a/renderers/audio_renderer.c b/renderers/audio_renderer.c
+index ddcd14e..a316688 100644
+--- a/renderers/audio_renderer.c
++++ b/renderers/audio_renderer.c
+@@ -161,7 +161,7 @@ void audio_renderer_init(logger_t *render_logger, const char* audiosink, const b
+         }
+         g_string_append (launch, "audioconvert ! ");
+         g_string_append (launch, "audioresample quality=10 ! ");    /* maximum resampling quality for 44.1kHz -> 48kHz audio */
+-        g_string_append (launch, "volume name=volume ! ");
++        g_string_append (launch, "volume name=volume volume=1.0 ! ");
+
+         if (!audio_rtp) {
+             /* Normal path: local audio output */
+diff --git a/system_volume.c b/system_volume.c
+new file mode 100644
+index 0000000..007862c
+--- /dev/null
++++ b/system_volume.c
+@@ -0,0 +1,152 @@
++#include "system_volume.h"
++
++#include <glib.h>
++#include <math.h>
++#include <pulse/pulseaudio.h>
++#include <stdlib.h>
++
++enum { NO_LEVEL = -1, MUTED = 101, UPDATE_MS = 100 };
++
++static char *sink_name;
++static guint timer;
++static pa_mainloop *pulse_loop;
++static pa_context *pulse;
++static gint pending = NO_LEVEL;
++static gint advertised = NO_LEVEL;
++static int lookup_level = NO_LEVEL;
++static gboolean looking_up;
++static gboolean seeded;
++static gint64 retry_at;
++
++static void defer_retry(void) {
++    retry_at = g_get_monotonic_time() + 2 * G_TIME_SPAN_SECOND;
++    if (lookup_level != NO_LEVEL) {
++        g_atomic_int_compare_and_exchange(&pending, NO_LEVEL, lookup_level);
++    }
++}
++
++static void pulse_result(pa_context *context, int ok, void *unused) {
++    (void) unused;
++    if (!ok) {
++        g_warning("AirPlay speaker volume update failed: %s", pa_strerror(pa_context_errno(context)));
++    }
++}
++
++static void apply_volume(pa_context *context, const pa_sink_info *info, int eol, void *unused) {
++    (void) unused;
++    if (eol) {
++        looking_up = FALSE;
++        if (eol < 0) {
++            g_warning("AirPlay speaker sink %s: %s", sink_name, pa_strerror(pa_context_errno(context)));
++            defer_retry();
++        }
++        lookup_level = NO_LEVEL;
++        return;
++    }
++    if (!info) return;
++    if (!seeded) {
++        unsigned percent = (pa_cvolume_max(&info->volume) * 100ULL + PA_VOLUME_NORM / 2) / PA_VOLUME_NORM;
++        g_atomic_int_compare_and_exchange(&advertised, NO_LEVEL, info->mute ? MUTED : MIN(percent, 100));
++        seeded = TRUE;
++    }
++    if (lookup_level == NO_LEVEL) return;
++    // Use the freshest slider position without starving an ongoing drag.
++    int newest = g_atomic_int_exchange(&pending, NO_LEVEL);
++    if (newest != NO_LEVEL) lookup_level = newest;
++
++    gboolean mute = lookup_level == MUTED;
++    if (!mute) {
++        pa_cvolume volume = info->volume;
++        pa_volume_t level = (lookup_level * PA_VOLUME_NORM + 50) / 100;
++        pa_cvolume_scale(&volume, level);
++        if (!pa_cvolume_equal(&volume, &info->volume)) {
++            pa_operation *op = pa_context_set_sink_volume_by_name(context, sink_name, &volume, pulse_result, NULL);
++            if (op) pa_operation_unref(op);
++        }
++    }
++    // Apply the new volume before clearing mute. Muting preserves the saved gain.
++    if (mute != !!info->mute) {
++        pa_operation *op = pa_context_set_sink_mute_by_name(context, sink_name, mute, pulse_result, NULL);
++        if (op) pa_operation_unref(op);
++    }
++}
++
++static void close_pulse(void) {
++    if (pulse) {
++        pa_context_disconnect(pulse);
++        pa_context_unref(pulse);
++        pulse = NULL;
++    }
++    looking_up = FALSE;
++    lookup_level = NO_LEVEL;
++}
++
++static gboolean sync_tick(gpointer unused) {
++    (void) unused;
++    if (!pulse) {
++        if (g_get_monotonic_time() < retry_at) return G_SOURCE_CONTINUE;
++        pulse = pa_context_new(pa_mainloop_get_api(pulse_loop), "UxPlay speaker volume");
++        if (!pulse || pa_context_connect(pulse, NULL, PA_CONTEXT_NOAUTOSPAWN, NULL) < 0) {
++            defer_retry();
++            close_pulse();
++            return G_SOURCE_CONTINUE;
++        }
++    }
++    int result = pa_mainloop_iterate(pulse_loop, 0, NULL);
++    pa_context_state_t state = pa_context_get_state(pulse);
++    if (result < 0 || !PA_CONTEXT_IS_GOOD(state)) {
++        defer_retry();
++        close_pulse();
++    } else if (state == PA_CONTEXT_READY && !looking_up && g_get_monotonic_time() >= retry_at) {
++        lookup_level = g_atomic_int_exchange(&pending, NO_LEVEL);
++        if (!seeded || lookup_level != NO_LEVEL) {
++            pa_operation *op = pa_context_get_sink_info_by_name(pulse, sink_name, apply_volume, NULL);
++            if (op) {
++                looking_up = TRUE;
++                pa_operation_unref(op);
++            } else {
++                defer_retry();
++                lookup_level = NO_LEVEL;
++            }
++        }
++    }
++    return G_SOURCE_CONTINUE;
++}
++
++static void stop_sync(void) {
++    g_source_remove(timer);
++    close_pulse();
++    pa_mainloop_free(pulse_loop);
++    g_free(sink_name);
++}
++
++void system_volume_start(const char *sink) {
++    if (!sink || !*sink) return;
++    pulse_loop = pa_mainloop_new();
++    if (!pulse_loop) {
++        g_warning("Cannot initialize AirPlay speaker volume sync");
++        return;
++    }
++    sink_name = g_strdup(sink);
++    timer = g_timeout_add(UPDATE_MS, sync_tick, NULL);
++    atexit(stop_sync);
++    g_message("AirPlay volume sync to %s (GStreamer gain remains 1.0)", sink_name);
++}
++
++int system_volume_enabled(void) {
++    return sink_name != NULL;
++}
++
++void system_volume_request(float db) {
++    if (!isfinite(db)) return;
++    int level = db == -144.0f ? MUTED : (int) lround((CLAMP(db, -30.0f, 0.0f) + 30.0) * 100.0 / 30.0);
++    g_atomic_int_set(&advertised, level);
++    g_atomic_int_set(&pending, level);
++}
++
++double system_volume_initial(double fallback) {
++    int level = g_atomic_int_get(&advertised);
++    if (level == NO_LEVEL) return fallback;
++    if (level == MUTED) return -144.0;
++    return -30.0 + 30.0 * level / 100.0;
++}
+diff --git a/system_volume.h b/system_volume.h
+new file mode 100644
+index 0000000..d76b42f
+--- /dev/null
++++ b/system_volume.h
+@@ -0,0 +1,16 @@
++#ifndef UXPLAY_SYSTEM_VOLUME_H
++#define UXPLAY_SYSTEM_VOLUME_H
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++void system_volume_start(const char *sink);
++int system_volume_enabled(void);
++void system_volume_request(float db);
++double system_volume_initial(double fallback);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/uxplay.cpp b/uxplay.cpp
+index fad6c1e..48a9817 100644
+--- a/uxplay.cpp
++++ b/uxplay.cpp
+@@ -68,6 +68,9 @@
+ #include "renderers/video_renderer.h"
+ #include "renderers/audio_renderer.h"
+ #include "renderers/mux_renderer.h"
++#ifdef PULSE_SINK_VOLUME
++#include "system_volume.h"
++#endif
+ #ifdef DBUS
+ #include <dbus/dbus.h>
+ #endif
+@@ -2388,6 +2391,9 @@ extern "C" void video_flush (void *cls) {
+ }
+
+ extern "C" double audio_set_client_volume(void *cls) {
++#ifdef PULSE_SINK_VOLUME
++    if (system_volume_enabled()) return system_volume_initial(initial_volume);
++#endif
+     return initial_volume;
+ }
+
+@@ -2396,6 +2402,12 @@ extern "C" void audio_set_volume (void *cls, float volume) {
+     if (!use_audio) {
+       return;
+     }
++#ifdef PULSE_SINK_VOLUME
++    if (system_volume_enabled()) {
++        system_volume_request(volume);
++        return;
++    }
++#endif
+     /* convert from AirPlay dB  volume in range {-30dB : 0dB}, to GStreamer volume */
+     if (volume == -144.0f) {   /* AirPlay "mute" signal */
+         frac = 0.0;
+@@ -3200,6 +3212,9 @@ int main (int argc, char *argv[]) {
+     if (start_dnssd(server_hw_addr, server_name)) {
+         cleanup();
+     }
++#ifdef PULSE_SINK_VOLUME
++    if (use_audio) system_volume_start(g_getenv("UXPLAY_SYSTEM_VOLUME_SINK"));
++#endif
+     if (start_raop_server(display, tcp, udp, debug_log)) {
+         stop_dnssd();
+         cleanup();

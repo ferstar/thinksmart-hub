@@ -6,6 +6,7 @@ Wants=pipewire-pulse.service
 
 [Service]
 Environment=WAYLAND_DISPLAY=dim-display
+Environment=UXPLAY_SYSTEM_VOLUME_SINK=alsa_output.platform-c051000.sound-card.HiFi__Speaker__sink
 ExecStartPre=/usr/bin/timeout 30 /bin/sh -c 'until test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; do sleep 0.5; done'
 ExecStart=/usr/local/bin/uxplay -n "ThinkSmart AirPlay" -nh -s 1280x800@30 -fps 30 -avdec -vs waylandsink -as "pulsesink device=alsa_output.platform-c051000.sound-card.HiFi__Speaker__sink buffer-time=500000 latency-time=20000" -al 0.5 -vsync no -reset 36
 Restart=on-failure
