@@ -1,19 +1,18 @@
 [Unit]
-Description=Dim voice assistant
+Description=ThinkSmart Hub
 Wants=dim-voice-aec.service
 After=dim-voice-aec.service
-PartOf=dim-voice-aec.service
 
 [Service]
 WorkingDirectory=%h
 EnvironmentFile=%h/.config/dim/env
 Environment=DIM_DISPLAY=1 WAYLAND_DISPLAY=dim-display GDK_BACKEND=wayland MYGO_GPU=0 GSK_RENDERER=cairo
 ExecStartPre=/usr/bin/timeout 30 /bin/sh -c 'until test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; do sleep 0.5; done'
-ExecStart=/usr/local/bin/dim-voice-go
+ExecStart=/usr/local/bin/thinksmart-hub
 Restart=always
 RestartSec=2
 TimeoutStopSec=12
-StandardOutput=append:/tmp/dim-voice-go.log
+StandardOutput=append:/tmp/thinksmart-hub.log
 StandardError=inherit
 
 [Install]

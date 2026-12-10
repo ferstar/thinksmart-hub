@@ -1,4 +1,4 @@
-module dim-voice-go
+module github.com/ferstar/thinksmart-hub
 
 go 1.27.3
 

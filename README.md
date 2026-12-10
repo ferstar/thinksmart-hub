@@ -33,10 +33,12 @@ go test -v ./...
 
 mkdir -p out
 CGO_ENABLED=1 GOOS=linux GOARCH=arm64 CC=aarch64-linux-gnu-gcc \
-  go build -trimpath -o out/dim-voice-go .
-file out/dim-voice-go
-sha256sum out/dim-voice-go
+  go build -trimpath -o out/thinksmart-hub .
+file out/thinksmart-hub
+sha256sum out/thinksmart-hub
 ```
+
+设备以前依赖内置的局域网 ASR 地址，并且需要保持现有环境文件时，可在交叉构建命令中额外指定 `-ldflags "-X main.deploymentLANASRURL=ws://asr.example.test:8765/ws/asr"`。运行时显式配置的 `DIM_ASR_URL` 优先。通用发行二进制无需该参数。
 
 在 Linux 构建机上运行单元测试。带语音样本或 PipeWire 路由的集成用例分别需要 `DIM_WAKE_FIXTURE` 和 `DIM_BT_ROUTE_FIXTURE`，缺少对应夹具时会跳过。
 
@@ -60,13 +62,15 @@ sha256sum out/dim-voice-go
 ## 部署到 ThinkSmart View
 
 1. 准备 ARM64 Ubuntu、GTK 4.14+、Weston、PipeWire/WirePlumber、设备麦克风服务、sherpa-onnx 库及模型和 dimcode。把与构建版本匹配的 sherpa-onnx 动态库安装到设备的动态链接器搜索路径，用 `ldd` 检查缺失项。
-2. 安装二进制到 `/usr/local/bin/dim-voice-go`。将 [dim-audio.py](dim-audio.py) 安装到 `~/.local/libexec/dim-audio.py`，将根目录两个 `dim-voice*.service` 安装到 `~/.config/systemd/user/`。
+2. 安装二进制到 `/usr/local/bin/thinksmart-hub`。将 [dim-audio.py](dim-audio.py) 安装到 `~/.local/libexec/dim-audio.py`，将 [thinksmart-hub.service](thinksmart-hub.service) 和 [dim-voice-aec.service](dim-voice-aec.service) 安装到 `~/.config/systemd/user/`。
 3. 按需准备 [Weston 和 GTK](deploy/mygo-runtime.md)、[硬件熄屏](deploy/always-awake.md)、[投屏](deploy/casting.md) 和 [LAN 管理与本地功能](deploy/local-utilities.md)。`deploy/` 还包含蓝牙规则、提示模板和设备守护进程。
-4. 作为设备运行用户重新加载 systemd 用户单元，启动并检查语音服务。
+4. 从旧版改名时，先停用旧语音单元，再将它的本地 drop-in 复制到 `thinksmart-hub.service.d/`。确认新单元启动正常后，移除旧单元、旧 drop-in 和旧可执行文件。保留 `~/.config/dim/` 和用户相册。
+
+5. 作为设备运行用户重新加载 systemd 用户单元，启动并检查语音服务。
 
 ```sh
 systemctl --user daemon-reload
-systemctl --user enable --now dim-voice-go.service
-systemctl --user status dim-voice-go.service dim-voice-aec.service
-tail -n 80 /tmp/dim-voice-go.log
+systemctl --user enable --now thinksmart-hub.service
+systemctl --user status thinksmart-hub.service dim-voice-aec.service
+tail -n 80 /tmp/thinksmart-hub.log
 ```

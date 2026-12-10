@@ -6,15 +6,17 @@ import (
 	"encoding/binary"
 	"errors"
 	"log"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
 )
 
+// deploymentLANASRURL is an optional per-device linker setting for legacy installations.
+var deploymentLANASRURL string
+
 func lanTranscript(ctx context.Context, samples []float32) (string, error) {
-	url := strings.TrimSpace(os.Getenv("DIM_ASR_URL"))
+	url := strings.TrimSpace(setting("DIM_ASR_URL", deploymentLANASRURL))
 	if url == "" {
 		return "", errors.New("LAN ASR address not configured")
 	}

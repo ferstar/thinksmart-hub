@@ -1,12 +1,12 @@
 # Local utilities
 
-`dim-voice-go reminder` uses the same user’s Unix socket. The scheduler stores pending one-shot events in `$XDG_STATE_HOME/dim/reminders.json` or `~/.local/state/dim/reminders.json` and reads them at startup.
+`thinksmart-hub reminder` uses the same user’s Unix socket. The scheduler stores pending one-shot events in `$XDG_STATE_HOME/dim/reminders.json` or `~/.local/state/dim/reminders.json` and reads them at startup.
 
-- `dim-voice-go reminder add timer 5m "计时结束"`
-- `dim-voice-go reminder add alarm 07:30 "起床"`
-- `dim-voice-go reminder add reminder 2026-12-06T20:00 "喝水"`
-- `dim-voice-go reminder list`
-- `dim-voice-go reminder delete ID`
+- `thinksmart-hub reminder add timer 5m "计时结束"`
+- `thinksmart-hub reminder add alarm 07:30 "起床"`
+- `thinksmart-hub reminder add reminder 2026-12-06T20:00 "喝水"`
+- `thinksmart-hub reminder list`
+- `thinksmart-hub reminder delete ID`
 
 Clock times use the device timezone. Due reminders wait for the voice channel to become available.
 

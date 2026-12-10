@@ -34,7 +34,7 @@ func screenCommand(args []string) error {
 	if len(args) == 2 && args[0] == "brightness" {
 		return updateScreen(args[0], args[1])
 	}
-	return errors.New("usage: dim-voice-go screen on|off|status|brightness <0..100|auto>")
+	return errors.New("usage: thinksmart-hub screen on|off|status|brightness <0..100|auto>")
 }
 func updateScreen(action, value string) error {
 	path := screenPath()
