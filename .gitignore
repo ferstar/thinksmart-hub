@@ -18,8 +18,8 @@ __pycache__/
 /model.json
 /voice-settings.json
 /keywords.txt
-/voice-workspace/MEMORY.md
-/voice-workspace/.dim/
+/configs/voice-workspace/MEMORY.md
+/configs/voice-workspace/.dim/
 /.local/
 /state/
 /config.local/
@@ -44,6 +44,7 @@ __pycache__/
 *.jpg
 *.jpeg
 *.png
+!/docs/assets/home.png
 *.webp
 *.mp3
 *.m4a

@@ -5,6 +5,8 @@ import (
 	"log"
 	"strconv"
 	"time"
+
+	"github.com/ferstar/thinksmart-hub/internal/sensors"
 )
 
 const (
@@ -109,7 +111,7 @@ func (p *voicePanel) runNightClock(ctx context.Context) {
 			}
 
 			threshold := int(settings.NightThreshold)
-			if nightLightTransition(now, int(value), threshold, active, &changeSince) && p.setNightClock(!active) {
+			if sensors.NightLightTransition(now, int(value), threshold, active, &changeSince) && p.setNightClock(!active) {
 				active = !active
 				changeSince = time.Time{}
 				if active {

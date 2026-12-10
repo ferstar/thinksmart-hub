@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-)
 
-type acceleration [3]int
+	"github.com/ferstar/thinksmart-hub/internal/sensors"
+)
 
 func readSysInt(path string) (int, error) {
 	data, err := os.ReadFile(path)
@@ -35,8 +35,8 @@ func accelerometerPath() string {
 	return ""
 }
 
-func readAcceleration(path string) (acceleration, error) {
-	var sample acceleration
+func readAcceleration(path string) (sensors.Acceleration, error) {
+	var sample sensors.Acceleration
 	for index, axis := range []string{"x", "y", "z"} {
 		value, err := readSysInt(filepath.Join(path, "in_accel_"+axis+"_raw"))
 		if err != nil {
@@ -47,84 +47,6 @@ func readAcceleration(path string) (acceleration, error) {
 	return sample, nil
 }
 
-func absInt(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
-}
-
-func orientation(a acceleration) (int, bool) {
-	x, y, z := absInt(a[0]), absInt(a[1]), absInt(a[2])
-	if x >= 340 && x > max(y, z)+130 {
-		return 0, true
-	}
-	if y >= 340 && y > max(x, z)+130 {
-		// The sensor's Y direction is opposite the MyGo portrait rotation.
-		if a[1] < 0 {
-			return 90, true
-		}
-		return -90, true
-	}
-	return 0, false
-}
-
-type motionFilter struct {
-	pose, candidate                int
-	candidateSince                 time.Time
-	previous                       acceleration
-	haveSample, quiet              bool
-	stableSince, impulse, cooldown time.Time
-}
-
-func (f *motionFilter) sample(now time.Time, a acceleration) (int, bool) {
-	candidate, upright := orientation(a)
-	if !upright || candidate != f.candidate || f.candidateSince.IsZero() {
-		f.candidate, f.candidateSince = candidate, now
-	}
-	if upright && now.Sub(f.candidateSince) >= 750*time.Millisecond {
-		f.pose = candidate
-	}
-
-	delta := 0
-	for i, value := range a {
-		diff := value - f.previous[i]
-		delta += diff * diff
-	}
-	f.previous = a
-	if !f.haveSample || !upright || candidate != f.pose || now.Sub(f.candidateSince) < 750*time.Millisecond {
-		f.haveSample, f.quiet = true, false
-		f.stableSince, f.impulse = time.Time{}, time.Time{}
-		return f.pose, false
-	}
-	if delta < 50*50 {
-		if f.stableSince.IsZero() {
-			f.stableSince = now
-		}
-		f.quiet = true
-		return f.pose, false
-	}
-	if delta < 125*125 {
-		return f.pose, false
-	}
-	wasQuiet := f.quiet
-	f.quiet = false
-	if !wasQuiet || f.stableSince.IsZero() || now.Sub(f.stableSince) < 250*time.Millisecond || now.Before(f.cooldown) {
-		return f.pose, false
-	}
-	gap := now.Sub(f.impulse)
-	if !f.impulse.IsZero() && gap < 160*time.Millisecond {
-		return f.pose, false
-	}
-	if !f.impulse.IsZero() && gap <= 550*time.Millisecond {
-		f.impulse = time.Time{}
-		f.cooldown = now.Add(2 * time.Second)
-		return f.pose, true
-	}
-	f.impulse = now
-	return f.pose, false
-}
-
 func (p *voicePanel) runMotion(ctx context.Context) {
 	path := accelerometerPath()
 	if path == "" {
@@ -132,7 +54,7 @@ func (p *voicePanel) runMotion(ctx context.Context) {
 	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
-	var filter motionFilter
+	var filter sensors.MotionFilter
 	published := 0
 	for {
 		select {
@@ -150,7 +72,7 @@ func (p *voicePanel) runMotion(ctx context.Context) {
 				timer.Reset(time.Second)
 			}
 			if !settings.AutoRotate && !knockEnabled {
-				filter = motionFilter{}
+				filter = sensors.MotionFilter{}
 				if published != 0 {
 					published = 0
 					p.change(func(s *panelState) { s.rotation = 0 })
@@ -159,10 +81,10 @@ func (p *voicePanel) runMotion(ctx context.Context) {
 			}
 			a, err := readAcceleration(path)
 			if err != nil {
-				filter = motionFilter{}
+				filter = sensors.MotionFilter{}
 				continue
 			}
-			pose, knock := filter.sample(now, a)
+			pose, knock := filter.Sample(now, a)
 			if !settings.AutoRotate {
 				pose = 0
 			}
@@ -250,20 +172,4 @@ func thermalReadout() string {
 		}
 	}
 	return strings.Join(parts, "  ·  ")
-}
-
-func nightLightTransition(now time.Time, value, threshold int, active bool, since *time.Time) bool {
-	wanted, delay := value <= threshold, 5*time.Second
-	if active {
-		wanted, delay = value >= threshold+max(2, threshold/4), 2*time.Second
-	}
-	if !wanted {
-		*since = time.Time{}
-		return false
-	}
-	if since.IsZero() {
-		*since = now
-		return false
-	}
-	return now.Sub(*since) >= delay
 }
