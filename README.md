@@ -88,6 +88,8 @@ systemctl --user status thinksmart-hub.service dim-voice-aec.service
 
 支持 Freedreno FD506 的设备可同时启用 Weston 和 GTK 的 GL 渲染，降低触摸和滑条延迟。安装、验证及回退步骤见 [MyGo 运行说明](docs/mygo-runtime.md)。
 
+ThinkSmart View 的 Weston GL 会话下，AirPlay 镜像请求 1280×800、30 fps，使用 `-srgb no`，让 Qualcomm Venus 硬解的 H.264 画面以 NV12 DMA-BUF 传给 `waylandsink`。实机上的 DLNA 硬解在 H.264、H.265 片尾均出现无法自动停止的问题，因此 DLNA 服务单独选用软件解码，全屏由 Weston kiosk shell 管理。设备要求、DMA-BUF 验证和回退见 [投屏部署说明](docs/casting.md#video-decoding-on-thinksmart-view)。
+
 ## 配置参考
 
 | 配置 | 说明 |

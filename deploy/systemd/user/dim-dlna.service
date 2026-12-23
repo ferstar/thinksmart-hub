@@ -6,7 +6,9 @@ Wants=pipewire-pulse.service
 
 [Service]
 Environment=WAYLAND_DISPLAY=dim-display PULSE_SINK=dim_aec_sink
+# Venus stalls at end of stream on finite tracks. Keep this override local to DLNA.
+Environment=GST_PLUGIN_FEATURE_RANK=v4l2h264dec:NONE,v4l2h265dec:NONE,avdec_h264:512,avdec_h265:512
 ExecStartPre=/usr/bin/timeout 30 /bin/sh -c 'until test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"; do sleep 0.5; done'
-ExecStart=/usr/local/bin/gmediarender --interface-name=wlan0 --port=49494 --uuid=067a1991-1a89-4cf9-999a-9b84ff6196d2 --friendly-name="ThinkSmart DLNA" --gstout-audiosink=pulsesink --gstout-audiodevice=dim_aec_sink --gstout-videopipe="waylandsink fullscreen=true" --logfile=stderr
+ExecStart=/usr/local/bin/gmediarender --interface-name=wlan0 --port=49494 --uuid=067a1991-1a89-4cf9-999a-9b84ff6196d2 --friendly-name="ThinkSmart DLNA" --gstout-audiosink=pulsesink --gstout-audiodevice=dim_aec_sink --gstout-videopipe=waylandsink --logfile=stderr
 Restart=on-failure
 RestartSec=5
