@@ -58,6 +58,15 @@ func pollDeviceStatus(ctx context.Context) {
 		case known && rawErr == nil && aecErr == nil:
 			microphone = micReady
 		}
+		// The network badges have no off-screen consumer. Keep microphone
+		// monitoring and the independent Bluetooth audio route active.
+		if panel.screenOff.Load() {
+			panel.change(func(state *panelState) {
+				state.microphone = microphone
+				state.wifi, state.bluetooth = "状态未知", "状态未知"
+			})
+			return
+		}
 		wifi := "状态未知"
 		if output, err := nm(query, "-t", "-f", "TYPE,STATE", "device", "status"); err == nil {
 			wifi = "未连接"
@@ -91,6 +100,7 @@ func pollDeviceStatus(ctx context.Context) {
 			if panel.screenOff.Swap(off) && !off {
 				panel.album.send("refresh")
 				panel.invalidate()
+				update()
 			}
 			muted, known := readMicSwitch()
 			if known {

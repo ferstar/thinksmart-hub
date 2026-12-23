@@ -84,6 +84,8 @@ sha256sum out/thinksmart-hub
 | 系统服务，`/etc/systemd/system/` | [dim-weston.service](deploy/systemd/system/dim-weston.service) 和可选的 [thinksmart-dsp-watchdog.service](deploy/systemd/system/thinksmart-dsp-watchdog.service)。将 [dim-weston.ini](configs/dim-weston.ini) 安装为 `/etc/dim-weston.ini`。watchdog 的 [Python 脚本](scripts/thinksmart-dsp-watchdog.py) 装到 `/usr/local/libexec/thinksmart-dsp-watchdog.py` |
 | 设备现有用户服务 | `thinksmart-mic.service` 提供麦克风。`idle-blanker.service` 处理背光电源与恢复亮度，见 [背光部署说明](docs/always-awake.md) |
 
+2 GB 设备可以把 [内存配置](deploy/systemd/drop-ins/thinksmart-hub-memory.conf) 安装为 `~/.config/systemd/user/thinksmart-hub.service.d/80-voice-memory.conf`。它限制此服务及子进程的 glibc 分配区数量，并允许更早归还空闲堆页。更换运行库后应按相同负载复测 CPU、RSS、换页和音频错误。需要撤回时移除此片段、重载用户单元并重启 Hub。
+
 Weston 和配置就绪后，以设备运行用户执行：
 
 ```sh
