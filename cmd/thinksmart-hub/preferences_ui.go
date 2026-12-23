@@ -43,16 +43,9 @@ func (s *settingsPanel) voiceView(p *voicePanel) {
 	settingOptions(p, "silence", "静音断句", settings.Silence, silenceChoices, func(ms int) string {
 		return fmt.Sprintf("%d ms", ms)
 	}, func(value int) { settings.Silence = value; save() })
-	settingOptions(p, "asr", "语音识别", settings.ASR, []string{"lan", "local", "duplex"}, func(value string) string {
-		return map[string]string{"lan": "局域网优先", "local": "仅本地", "duplex": "本地全双工"}[value]
-	}, func(value string) {
-		if value == "duplex" && !duplexAvailable.Load() {
-			s.preferenceNotice = "请先配置全双工识别模型和 AEC"
-			return
-		}
-		settings.ASR = value
-		save()
-	})
+	settingOptions(p, "asr", "语音识别", settings.ASR, []string{"lan", "local"}, func(value string) string {
+		return map[string]string{"lan": "局域网优先", "local": "仅本地"}[value]
+	}, func(value string) { settings.ASR = value; save() })
 	settingOptions(p, "tts", "回复声音", settings.TTS, []string{"xiaoxiao", "yunxi", "local"}, func(value string) string {
 		return map[string]string{"xiaoxiao": "Edge 晓晓", "yunxi": "Edge 云希", "local": "仅本地"}[value]
 	}, func(value string) { settings.TTS = value; save() })

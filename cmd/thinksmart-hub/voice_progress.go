@@ -109,11 +109,7 @@ func streamVoiceReply(ctx context.Context, turn *voiceTurn, client *ACP, tts *sh
 	close(sentences)
 	<-finished
 	if turn.timedOut.Load() && ctx.Err() == nil {
-		panel.change(func(s *panelState) {
-			if ctx.Err() == nil {
-				s.progress = "处理超时"
-			}
-		})
+		panel.change(func(s *panelState) { s.progress = "处理超时" })
 		fallback := make(chan string, 1)
 		fallback <- timeoutPhrase
 		close(fallback)

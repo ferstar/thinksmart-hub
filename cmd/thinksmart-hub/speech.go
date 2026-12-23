@@ -88,9 +88,7 @@ func speak(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts, sentenc
 					log.Print("[tts] Edge unavailable, using offline voice for this reply")
 					useEdge = false
 				}
-				chunk.pcm = tts.GenerateWithCallback(text, 0, 1.06, func([]float32) bool {
-					return ctx.Err() == nil
-				})
+				chunk.pcm = tts.Generate(text, 0, 1.06)
 				if chunk.pcm == nil || len(chunk.pcm.Samples) == 0 {
 					continue
 				}
@@ -123,7 +121,7 @@ func speak(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts, sentenc
 				log.Printf("[latency] render_ms=%d tts=%s", time.Since(start).Milliseconds(), backend)
 				first = false
 			}
-			turn.beginPlayback(chunk.text)
+			turn.playing.Store(true)
 			if chunk.text != progressPhrase {
 				turn.spoken.Store(true)
 			}

@@ -139,14 +139,8 @@ func volumeLabel(state panelState) string {
 func deviceStatusBar(state panelState, toggle func()) {
 	mic := map[micStatus]string{micUnknown: "状态未知", micReady: "可用", micPhysicalMute: "实体静音", micSoftwareMute: "软件静音"}[state.microphone]
 	asr, asrLabel := "LAN", "局域网识别优先"
-	switch currentVoiceSettings().ASR {
-	case "local":
+	if currentVoiceSettings().ASR == "local" {
 		asr, asrLabel = "本地", "仅本地识别"
-	case "duplex":
-		asr, asrLabel = "全双工", "本地流式识别"
-		if !duplexAvailable.Load() {
-			asr, asrLabel = "本地", "全双工不可用，已切回本地识别"
-		}
 	}
 	ui.Row().Style(s.Gap(16), s.Align(s.Center)).Children(func() {
 		if state.speaker.Phone != "" {

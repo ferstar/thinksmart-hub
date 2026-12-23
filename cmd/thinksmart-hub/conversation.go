@@ -121,61 +121,19 @@ func (w *wakeDetector) feed(samples []float32, rms float64) bool {
 	return false
 }
 
-type conversationAudio struct {
-	frames, wakeFrames <-chan []byte
-	vadPath            string
-	online             *sherpa.OnlineRecognizer
-	wake               interface {
-		reset()
-		feed([]float32, float64) bool
-	}
-}
-
-func conversation(root context.Context, recognizer func() *sherpa.OfflineRecognizer, client **ACP, tts *sherpa.OfflineTts) {
+func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, client **ACP, tts *sherpa.OfflineTts) {
+	silence := currentVoiceSettings().Silence
+	vad := newVoiceVAD(silence)
+	defer func() { sherpa.DeleteVoiceActivityDetector(vad) }()
 	wake := newWakeDetector()
 	defer sherpa.DeleteKeywordSpotter(wake.model)
 	defer func() { sherpa.DeleteOnlineStream(wake.stream) }()
-	audio := conversationAudio{wake: wake, vadPath: vadModel}
-	if source() == "dim_aec_mic" && sink() == "dim_aec_sink" {
-		audio.online = loadDuplexASR(os.Getenv("DIM_DUPLEX_DIR"))
-	}
-	if audio.online != nil {
-		log.Print("[duplex] streaming CTC ready")
-		duplexAvailable.Store(true)
-		defer duplexAvailable.Store(false)
-		defer sherpa.DeleteOnlineRecognizer(audio.online)
-	}
 	frames := make(chan []byte, 64)
 	go capture(root, source(), frames)
 	wakeFrames := make(chan []byte, 64)
 	go capture(root, setting("DIM_WAKE_SOURCE", "thinksmart_mic"), wakeFrames)
-	audio.frames, audio.wakeFrames = frames, wakeFrames
-	audio.run(root, tts, func(input voiceInput) *voiceTurn {
-		ctx, cancel := context.WithTimeout(root, 90*time.Second)
-		turn := &voiceTurn{cancel: cancel, done: make(chan struct{})}
-		go runTurn(ctx, turn, recognizer, client, input, tts)
-		return turn
-	})
-}
-
-func (audio conversationAudio) run(root context.Context, tts *sherpa.OfflineTts, start func(voiceInput) *voiceTurn) {
-	silence := currentVoiceSettings().Silence
-	vad := newVoiceVAD(audio.vadPath, silence)
-	defer func() { sherpa.DeleteVoiceActivityDetector(vad) }()
-	wake, wakeFrames := audio.wake, audio.wakeFrames
-	duplex := duplexInput{model: audio.online}
-	defer duplex.reset()
-	fullDuplex := false
-	interrupted := false
 	var turn *voiceTurn
 	var done <-chan struct{}
-	// One pending endpoint at most. ACP and offline TTS have a single
-	// owner, but waiting for cancellation must never stop mic capture.
-	var queued *voiceInput
-	dispatch := func(request voiceInput) {
-		turn = start(request)
-		done = turn.done
-	}
 	var until time.Time
 	var followupStart time.Time
 	var cleanUntil time.Time
@@ -218,32 +176,21 @@ func (audio conversationAudio) run(root context.Context, tts *sherpa.OfflineTts,
 		stopCue = cancel
 		cueDone = playCue(ctx, name, samples)
 	}
-	startListening := func(seconds time.Duration, followup bool) {
-		interrupted = false
-		settings := currentVoiceSettings()
-		keepStream := followup && fullDuplex && settings.ASR == "duplex"
-		fullDuplex = settings.ASR == "duplex" && duplex.model != nil
-		if next := settings.Silence; next != silence && !keepStream {
-			replacement := newVoiceVAD(audio.vadPath, next)
+	startListening := func(seconds time.Duration) {
+		if next := currentVoiceSettings().Silence; next != silence {
+			replacement := newVoiceVAD(next)
 			sherpa.DeleteVoiceActivityDetector(vad)
 			vad, silence = replacement, next
 			log.Printf("[vad] silence_ms=%d", silence)
 		}
-		if !keepStream {
-			vad.Reset()
-			duplex.resetSegment()
-		}
+		vad.Reset()
 		wake.reset()
 		listening, ended = true, false
 		until = time.Now().Add(seconds)
 		followupStart = time.Time{}
 	}
 	enterIdle := func() {
-		interrupted = false
 		listening, ended = false, true
-		fullDuplex = false
-		queued = nil
-		duplex.reset()
 		followupStart = time.Time{}
 		vad.Reset()
 		wake.reset()
@@ -256,13 +203,11 @@ func (audio conversationAudio) run(root context.Context, tts *sherpa.OfflineTts,
 	}
 	startFollowup := func() {
 		seconds := currentVoiceSettings().Followup
-		// Let an utterance that began during playback finish even when
-		// the post-reply listening window is disabled.
-		if seconds == 0 && duplex.stream == nil {
+		if seconds == 0 {
 			enterIdle()
 			return
 		}
-		startListening(time.Duration(seconds)*time.Second, true)
+		startListening(time.Duration(seconds) * time.Second)
 		followupStart = time.Now()
 		panel.transition("followup")
 		log.Print("[state] followup")
@@ -320,9 +265,6 @@ func (audio conversationAudio) run(root context.Context, tts *sherpa.OfflineTts,
 				continue
 			}
 			log.Printf("[control] %s", action)
-			queued = nil
-			duplex.resetSegment()
-			vad.Reset()
 			if turn != nil {
 				turn.cancel()
 				cleanUntil = time.Now().Add(220 * time.Millisecond)
@@ -333,7 +275,7 @@ func (audio conversationAudio) run(root context.Context, tts *sherpa.OfflineTts,
 			switch action {
 			case manualSpeak:
 				holdMusic()
-				startListening(7*time.Second, false)
+				startListening(7 * time.Second)
 				screenHint("hold")
 				panel.transition("listening")
 				log.Print("[state] awake")
@@ -356,11 +298,6 @@ func (audio conversationAudio) run(root context.Context, tts *sherpa.OfflineTts,
 			returnIdle := turn != nil && (turn.timedOut.Load() || turn.localDone.Load())
 			done = nil
 			turn = nil
-			if queued != nil {
-				dispatch(*queued)
-				queued = nil
-				continue
-			}
 			if alert {
 				screenHint("release")
 				releaseMusic()
@@ -400,32 +337,28 @@ func (audio conversationAudio) run(root context.Context, tts *sherpa.OfflineTts,
 				continue
 			}
 			if listening {
-				if fullDuplex || time.Now().Before(cleanUntil) {
+				if time.Now().Before(cleanUntil) {
 					continue
 				}
 				input = frame
 			} else {
 				samples, level := bytesToFloat32(frame)
-				if fullDuplex {
-					duplex.observeRaw(level)
-				}
 				if !wake.feed(samples, level) || (turn != nil && turn.echoKeyword.Load()) {
 					continue
 				}
 				if turn != nil {
 					turn.cancel()
-					queued = nil
 					log.Print("[state] barge")
 				}
 				holdMusic()
-				startListening(7*time.Second, false)
+				startListening(7 * time.Second)
 				log.Print("[state] awake")
 				panel.transition("listening")
 				screenHint("hold")
 				startCue("wake", wakeCue)
 				continue
 			}
-		case frame, ok := <-audio.frames:
+		case frame, ok := <-frames:
 			if !ok {
 				if turn != nil {
 					turn.cancel()
@@ -436,80 +369,42 @@ func (audio conversationAudio) run(root context.Context, tts *sherpa.OfflineTts,
 			if frame == nil {
 				wake.reset()
 				vad.Reset()
-				duplex.resetSegment()
 				continue
 			}
-			if !fullDuplex && (!listening || (cueDone == nil && !time.Now().Before(cueTail) && !time.Now().Before(cleanUntil))) {
+			if !listening || (cueDone == nil && !time.Now().Before(cueTail) && !time.Now().Before(cleanUntil)) {
 				continue
 			}
 			input = frame
 		}
-		if !followupStart.IsZero() {
-			until = followupStart.Add(time.Duration(currentVoiceSettings().Followup) * time.Second)
-		}
-		samples, rms := bytesToFloat32(input)
-		vad.AcceptWaveform(samples)
-		speech, endpoint := vad.IsSpeech(), !vad.IsEmpty()
-		var request voiceInput
-		if fullDuplex {
-			duplex.observePlayback(turn)
-			// Bound the online stream even under continuous VAD activity.
-			endpoint = endpoint || duplex.frames+1 >= maxDuplexFrames
-			confirmed, text := duplex.feed(samples, rms, speech, endpoint)
-			if confirmed && !listening {
-				interrupted = true
-				turn.cancel()
-				log.Printf("[state] duplex barge vad_to_cancel_ms=%d", time.Since(duplex.started).Milliseconds())
-				queued = nil
-				if stopCue != nil {
-					stopCue()
-				}
-				listening = true
-				until = time.Now().Add(2 * time.Second)
-				wake.reset()
-				panel.transition("listening")
-			}
-			if endpoint && (isInterruption(text) || (interrupted && text == "")) {
-				// A standalone stop belongs to this reply. A longer phrase
-				// such as 停止音乐 still goes through normal command routing.
-				vad.Reset()
-				startFollowup()
-				continue
-			}
-			if endpoint && text == "" {
-				vad.Reset()
-				endpoint = false
-			}
-			request = voiceInput{text: text, asr: "duplex"}
-		} else if endpoint {
-			path := currentVoiceSettings().ASR
-			if path == "duplex" {
-				path = "local"
-			}
-			request = voiceInput{samples: vad.Front().Samples, asr: path}
-		}
 		if !listening {
 			continue
 		}
-		if speech {
+		if !followupStart.IsZero() {
+			until = followupStart.Add(time.Duration(currentVoiceSettings().Followup) * time.Second)
+		}
+		samples, _ := bytesToFloat32(input)
+		vad.AcceptWaveform(samples)
+		if vad.IsSpeech() {
 			followupStart = time.Time{}
 			until = time.Now().Add(2 * time.Second)
 		}
-		if endpoint {
-			interrupted = false
+		if !vad.IsEmpty() {
+			segment := vad.Front()
 			vad.Reset()
+			if turn != nil {
+				turn.cancel()
+				<-turn.done
+			}
+			ctx, cancel := context.WithTimeout(root, 90*time.Second)
+			turn = &voiceTurn{cancel: cancel, done: make(chan struct{})}
+			done = turn.done
 			listening = false
 			followupStart = time.Time{}
 			wake.reset()
 			log.Print("[state] endpoint")
 			panel.transition("thinking")
 			startCue("thinking", thinkCue)
-			if turn != nil {
-				turn.cancel()
-				queued = &request
-			} else {
-				dispatch(request)
-			}
+			go runTurn(ctx, turn, recognizer, client, segment.Samples, tts)
 			continue
 		}
 		if time.Now().After(until) {

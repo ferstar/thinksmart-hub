@@ -100,7 +100,7 @@ func (s voiceSettings) valid() bool {
 		slices.Contains(silenceChoices, s.Silence) &&
 		slices.Contains(screenChoices, s.Screen) && s.ProximityThreshold > 0 && s.NightThreshold > 0 &&
 		(s.KnockAction == "toggle" || s.KnockAction == "next" || s.KnockAction == "screen") &&
-		(s.ASR == "lan" || s.ASR == "local" || s.ASR == "duplex") &&
+		(s.ASR == "lan" || s.ASR == "local") &&
 		(s.TTS == "xiaoxiao" || s.TTS == "yunxi" || s.TTS == "local")
 }
 
