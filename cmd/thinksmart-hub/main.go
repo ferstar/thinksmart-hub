@@ -178,9 +178,6 @@ func (a *ACP) call(ctx context.Context, method string, params any, onChunk func(
 							progress[0](kind, title)
 						}
 					}
-					if kind == "tool_call" {
-						log.Printf("[tool] %s", title)
-					}
 					if u["sessionUpdate"] == "agent_message_chunk" {
 						if c, ok := u["content"].(map[string]any); ok && c["type"] == "text" {
 							if t, ok := c["text"].(string); ok && t != "" {
@@ -201,7 +198,7 @@ func (a *ACP) call(ctx context.Context, method string, params any, onChunk func(
 	}
 }
 
-func (a *ACP) AskStreaming(ctx context.Context, text string, sentences chan<- string, progress func(string, string)) error {
+func (a *ACP) AskStreaming(ctx context.Context, text string, sentences chan<- utterance, progress func(string, string), timing *turnTiming) error {
 	var buf strings.Builder
 	first := true
 	flush := func(force bool) {
@@ -212,7 +209,7 @@ func (a *ACP) AskStreaming(ctx context.Context, text string, sentences chan<- st
 		if force {
 			buf.Reset()
 			select {
-			case sentences <- s:
+			case sentences <- utterance{text: s}:
 			case <-ctx.Done():
 			}
 			return
@@ -231,7 +228,7 @@ func (a *ACP) AskStreaming(ctx context.Context, text string, sentences chan<- st
 			end := offset + len(string(char))
 			if part := strings.TrimSpace(s[start:end]); part != "" {
 				select {
-				case sentences <- part:
+				case sentences <- utterance{text: part}:
 					first = false
 				case <-ctx.Done():
 					return
@@ -245,14 +242,20 @@ func (a *ACP) AskStreaming(ctx context.Context, text string, sentences chan<- st
 			buf.WriteString(s[start:])
 		}
 	}
+	timing.prompt = time.Now()
 	_, err := a.call(ctx, "session/prompt", map[string]any{
 		"sessionId": a.sessionID,
 		"prompt":    []map[string]any{{"type": "text", "text": datedVoicePrompt(time.Now(), text)}},
 	}, func(chunk string) {
+		if timing.firstText == 0 {
+			timing.firstText = time.Since(timing.prompt)
+		}
 		buf.WriteString(chunk)
 		flush(false)
 	}, progress)
-	flush(true)
+	if err == nil && ctx.Err() == nil {
+		flush(true)
+	}
 	return err
 }
 
@@ -261,43 +264,8 @@ func cleanForTTS(s string) string {
 	return strings.TrimSpace(r.Replace(s))
 }
 
-func synthSentence(ctx context.Context, text, voice string) string {
-	text = cleanForTTS(text)
-	if text == "" {
-		return ""
-	}
-	file, err := os.CreateTemp("", "dim_tts_*.mp3")
-	if err != nil {
-		log.Print(err)
-		return ""
-	}
-	tmp := file.Name()
-	file.Close()
-	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, edgeTTS, "--voice", voice, "--text", text, "--write-media", tmp)
-	if err := cmd.Run(); err != nil {
-		if !errors.Is(ctx.Err(), context.Canceled) {
-			log.Printf("[tts] synthesis failed: %v", err)
-		}
-		os.Remove(tmp)
-		return ""
-	}
-	if info, err := os.Stat(tmp); err != nil || info.Size() == 0 {
-		os.Remove(tmp)
-		return ""
-	}
-	return tmp
-}
-
-func playFile(ctx context.Context, path string) {
-	if path == "" {
-		return
-	}
-	defer os.Remove(path)
-	if err := exec.CommandContext(ctx, "pw-play", "--target="+sink(), "--volume="+speechVolume(ctx), "--latency=32ms", path).Run(); err != nil && ctx.Err() == nil {
-		log.Printf("[tts] playback failed: %v", err)
-	}
+func playFile(ctx context.Context, path string) error {
+	return exec.CommandContext(ctx, "pw-play", "--target="+sink(), "--volume="+speechVolume(ctx), "--latency=32ms", path).Run()
 }
 
 func bytesToFloat32(b []byte) ([]float32, float64) {
@@ -400,23 +368,27 @@ func runVoice(root context.Context) {
 
 type voiceTurn struct {
 	localDone   atomic.Bool
-	spoken      atomic.Bool
+	answerReady atomic.Bool
+	timing      turnTiming
 	timedOut    atomic.Bool
 	echoKeyword atomic.Bool
 	cancel      context.CancelFunc
 	done        chan struct{}
-	playing     atomic.Bool
 }
 
 func runTurn(ctx context.Context, turn *voiceTurn, recognizer *sherpa.OfflineRecognizer, client **ACP, samples []float32, tts *sherpa.OfflineTts) {
 	defer close(turn.done)
 	defer turn.cancel()
-	start := time.Now()
+	timing := &turn.timing
+	if timing.start.IsZero() {
+		timing.start = time.Now()
+	}
+	defer timing.finish(ctx)
 	settings := currentVoiceSettings()
 	var text string
 	var err error
 	if settings.ASR == "lan" {
-		text, err = lanTranscript(ctx, samples)
+		text, err = lanTranscript(ctx, samples, timing)
 	}
 	if ctx.Err() != nil {
 		return
@@ -424,7 +396,7 @@ func runTurn(ctx context.Context, turn *voiceTurn, recognizer *sherpa.OfflineRec
 	path := "lan"
 	if settings.ASR == "local" || err != nil {
 		if err != nil {
-			log.Printf("[asr] LAN fallback after %dms: %v", time.Since(start).Milliseconds(), err)
+			timing.fallback = time.Since(timing.start)
 		}
 		path = "local"
 		stream := sherpa.NewOfflineStream(recognizer)
@@ -433,10 +405,11 @@ func runTurn(ctx context.Context, turn *voiceTurn, recognizer *sherpa.OfflineRec
 		text = strings.TrimSpace(stream.GetResult().Text)
 		sherpa.DeleteOfflineStream(stream)
 	}
-	log.Printf("[asr] path=%s decode=%s text=%s", path, time.Since(start).Round(time.Millisecond), text)
+	timing.path, timing.recognition = path, time.Since(timing.start)
 	if ctx.Err() != nil || len([]rune(strings.Trim(cleanForTTS(text), "。，！？、. ,!?\t\n"))) < 2 {
 		return
 	}
+	timing.result = "agent_error"
 	panel.transcript(ctx, text)
 	if fastCommand(ctx, turn, text) {
 		return
@@ -458,21 +431,36 @@ func runTurn(ctx context.Context, turn *voiceTurn, recognizer *sherpa.OfflineRec
 		var err error
 		*client, err = NewACP(ctx)
 		if err != nil {
-			log.Printf("[dim] reconnect: %v", err)
+			log.Print("[dim] reconnect failed")
 			return
 		}
 	}
-	err = streamVoiceReply(ctx, turn, *client, tts, text, start, settings.TTS)
+	err = streamVoiceReply(ctx, turn, *client, tts, text, settings.TTS)
 	if err != nil || turn.timedOut.Load() {
-		if err != nil {
-			log.Printf("[dim] prompt: %v", err)
+		if turn.timedOut.Load() {
+			timing.result = "stalled"
 		}
 		(*client).Close()
 		*client = nil
+	} else if timing.playFailed {
+		timing.result = "audio_error"
+	} else if timing.render > 0 {
+		timing.result = "reply"
+	} else {
+		timing.result = "empty"
 	}
 }
 
-func capture(ctx context.Context, target string, frames chan<- []byte) {
+type micFrame struct {
+	data     [chunkFloats * 4]byte
+	sequence uint64
+}
+
+// Ownership passes to the conversation loop until it has copied the samples.
+var micFrames = sync.Pool{New: func() any { return new(micFrame) }}
+
+func capture(ctx context.Context, target string, frames chan<- *micFrame) {
+	var sequence uint64
 	defer close(frames)
 	for ctx.Err() == nil {
 		cmd := exec.CommandContext(ctx, "pw-record", "--target="+target, "--latency=32ms", "--rate=16000", "--channels=1", "--format=f32", "-")
@@ -482,10 +470,13 @@ func capture(ctx context.Context, target string, frames chan<- []byte) {
 		}
 		if err == nil {
 			for ctx.Err() == nil {
-				frame := make([]byte, chunkFloats*4)
-				if _, err = io.ReadFull(reader, frame); err != nil {
+				frame := micFrames.Get().(*micFrame)
+				if _, err = io.ReadFull(reader, frame.data[:]); err != nil {
+					micFrames.Put(frame)
 					break
 				}
+				sequence++
+				frame.sequence = sequence
 				select {
 				case frames <- frame:
 				case <-ctx.Done():

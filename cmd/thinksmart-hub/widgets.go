@@ -29,10 +29,10 @@ func announceVoice(ctx context.Context, turn *voiceTurn, tts *sherpa.OfflineTts,
 	if item.Reminder {
 		<-playCue(ctx, "reminder", wakeCue)
 	}
-	sentences := make(chan string, 1)
-	sentences <- item.Text
+	sentences := make(chan utterance, 1)
+	sentences <- utterance{text: item.Text, cue: "announcement"}
 	close(sentences)
-	<-speak(ctx, turn, tts, sentences, time.Now(), currentVoiceSettings().TTS)
+	<-speak(ctx, turn, tts, sentences, currentVoiceSettings().TTS)
 }
 
 func refreshWeather(ctx context.Context) {

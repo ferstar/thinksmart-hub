@@ -5,7 +5,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -15,38 +14,27 @@ import (
 const progressPhrase = "还在查，马上好。"
 const timeoutPhrase = "刚才处理超时了，要不再试一次？"
 
-func cannedVoiceFile(text string) string {
-	name := ""
-	switch text {
-	case progressPhrase:
-		name = "progress.mp3"
-	case timeoutPhrase:
-		name = "timeout.mp3"
-	default:
-		return ""
-	}
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(modelCfg), "voice-cues", name))
-	if err != nil {
-		return ""
-	}
-	file, err := os.CreateTemp("", "dim-prompt-*.mp3")
-	if err != nil {
-		return ""
-	}
-	_, writeErr := file.Write(data)
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil {
-		os.Remove(file.Name())
-		return ""
-	}
-	return file.Name()
+type utterance struct {
+	text string
+	cue  string
 }
 
-func streamVoiceReply(ctx context.Context, turn *voiceTurn, client *ACP, tts *sherpa.OfflineTts, text string, start time.Time, mode string) error {
+func (line utterance) cachedFile() string {
+	if line.cue == "" {
+		return ""
+	}
+	path := filepath.Join(filepath.Dir(modelCfg), "voice-cues", line.cue+".mp3")
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+		return path
+	}
+	return ""
+}
+
+func streamVoiceReply(ctx context.Context, turn *voiceTurn, client *ACP, tts *sherpa.OfflineTts, text string, mode string) error {
 	replyCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	sentences := make(chan string, 8)
-	finished := speak(replyCtx, turn, tts, sentences, start, mode)
+	sentences := make(chan utterance, 8)
+	finished := speak(replyCtx, turn, tts, sentences, mode)
 	watchDone := make(chan struct{})
 	promptDone := make(chan struct{})
 	watchStart := time.Now()
@@ -70,9 +58,9 @@ func streamVoiceReply(ctx context.Context, turn *voiceTurn, client *ACP, tts *sh
 					cancel()
 					return
 				}
-				if !heartbeat && elapsed >= 6500*time.Millisecond && !turn.spoken.Load() {
+				if !heartbeat && elapsed >= 6500*time.Millisecond && !turn.answerReady.Load() {
 					select {
-					case sentences <- progressPhrase:
+					case sentences <- utterance{text: progressPhrase, cue: "progress"}:
 						heartbeat = true
 						log.Print("[voice] progress heartbeat queued")
 					default:
@@ -83,39 +71,52 @@ func streamVoiceReply(ctx context.Context, turn *voiceTurn, client *ACP, tts *sh
 	}()
 	err := client.AskStreaming(replyCtx, text, sentences, func(kind, title string) {
 		lastProgress.Store(int64(time.Since(watchStart)))
+		if kind == "tool_call" {
+			turn.timing.tools++
+			if turn.timing.tools == 1 {
+				turn.timing.firstTool = time.Since(turn.timing.start)
+			}
+		}
+		if turn.answerReady.Load() {
+			return
+		}
 		panel.change(func(s *panelState) {
-			if replyCtx.Err() != nil {
+			if replyCtx.Err() != nil || turn.answerReady.Load() {
 				return
 			}
 			switch kind {
 			case "tool_call", "tool_call_update":
-				if !turn.spoken.Load() {
-					title = strings.TrimSpace(title)
-					if title == "" || title == "exec" || strings.ContainsAny(title, "\r\n") || len([]rune(title)) > 18 {
-						if s.progress == "" {
-							s.progress = "正在查询"
-						}
-					} else {
-						s.progress = title
+				switch title {
+				case "read", "grep", "glob":
+					s.progress = "正在查找资料"
+				case "exec":
+					s.progress = "正在执行操作"
+				default:
+					if s.progress == "" || kind == "tool_call" {
+						s.progress = "正在查询"
 					}
 				}
 			case "agent_message_chunk":
 				s.progress = ""
 			}
 		})
-	})
+	}, &turn.timing)
 	close(promptDone)
 	<-watchDone
 	close(sentences)
 	<-finished
 	if turn.timedOut.Load() && ctx.Err() == nil {
-		panel.change(func(s *panelState) { s.progress = "处理超时" })
-		fallback := make(chan string, 1)
-		fallback <- timeoutPhrase
+		panel.change(func(s *panelState) {
+			if ctx.Err() == nil {
+				s.progress = "处理超时"
+			}
+		})
+		fallback := make(chan utterance, 1)
+		fallback <- utterance{text: timeoutPhrase, cue: "timeout"}
 		close(fallback)
 		fallbackCtx, stop := context.WithTimeout(ctx, 9*time.Second)
 		defer stop()
-		<-speak(fallbackCtx, turn, tts, fallback, time.Now(), mode)
+		<-speak(fallbackCtx, turn, tts, fallback, mode)
 	}
 	return err
 }

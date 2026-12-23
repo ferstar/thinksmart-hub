@@ -114,7 +114,7 @@ func (w *wakeDetector) feed(samples []float32, rms float64) bool {
 				return false
 			}
 			w.last = time.Now()
-			log.Printf("[wake] matched %s", keyword)
+			log.Print("[wake] matched")
 			return true
 		}
 	}
@@ -128,11 +128,12 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 	wake := newWakeDetector()
 	defer sherpa.DeleteKeywordSpotter(wake.model)
 	defer func() { sherpa.DeleteOnlineStream(wake.stream) }()
-	frames := make(chan []byte, 64)
+	frames := make(chan *micFrame, 64)
 	go capture(root, source(), frames)
-	wakeFrames := make(chan []byte, 64)
+	wakeFrames := make(chan *micFrame, 64)
 	go capture(root, setting("DIM_WAKE_SOURCE", "thinksmart_mic"), wakeFrames)
 	var turn *voiceTurn
+	var turnID uint64
 	var done <-chan struct{}
 	var until time.Time
 	var followupStart time.Time
@@ -216,7 +217,14 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 	defer screenHint("release")
 	log.Print("[state] idle")
 	panel.transition("idle")
+	var frame *micFrame
+	var lastRaw, lastAEC uint64
 	for {
+		if frame != nil {
+			micFrames.Put(frame)
+			frame = nil
+		}
+		var ok bool
 		var input []byte
 		var pending <-chan announcement
 		if turn == nil && !listening && cueDone == nil && !alert {
@@ -315,7 +323,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 				cleanUntil = time.Now().Add(220 * time.Millisecond)
 			}
 			continue
-		case frame, ok := <-wakeFrames:
+		case frame, ok = <-wakeFrames:
 			if alert {
 				continue
 			}
@@ -330,6 +338,11 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			panel.Lock()
 			hifi := panel.state.speaker.HiFi
 			panel.Unlock()
+			if lastRaw != 0 && frame.sequence != lastRaw+1 {
+				wake.reset()
+				vad.Reset()
+			}
+			lastRaw = frame.sequence
 			if hifi && !listening {
 				continue
 			}
@@ -340,9 +353,9 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 				if time.Now().Before(cleanUntil) {
 					continue
 				}
-				input = frame
+				input = frame.data[:]
 			} else {
-				samples, level := bytesToFloat32(frame)
+				samples, level := bytesToFloat32(frame.data[:])
 				if !wake.feed(samples, level) || (turn != nil && turn.echoKeyword.Load()) {
 					continue
 				}
@@ -358,7 +371,7 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 				startCue("wake", wakeCue)
 				continue
 			}
-		case frame, ok := <-frames:
+		case frame, ok = <-frames:
 			if !ok {
 				if turn != nil {
 					turn.cancel()
@@ -371,10 +384,14 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 				vad.Reset()
 				continue
 			}
+			if lastAEC != 0 && frame.sequence != lastAEC+1 {
+				vad.Reset()
+			}
+			lastAEC = frame.sequence
 			if !listening || (cueDone == nil && !time.Now().Before(cueTail) && !time.Now().Before(cleanUntil)) {
 				continue
 			}
-			input = frame
+			input = frame.data[:]
 		}
 		if !listening {
 			continue
@@ -401,7 +418,9 @@ func conversation(root context.Context, recognizer *sherpa.OfflineRecognizer, cl
 			listening = false
 			followupStart = time.Time{}
 			wake.reset()
-			log.Print("[state] endpoint")
+			turnID++
+			turn.timing = turnTiming{id: turnID, start: time.Now()}
+			log.Printf("[state] endpoint id=%d", turnID)
 			panel.transition("thinking")
 			startCue("thinking", thinkCue)
 			go runTurn(ctx, turn, recognizer, client, segment.Samples, tts)

@@ -21,6 +21,14 @@
 | 蓝牙 A2DP | 播放期间可直通硬件扬声器。语音交互时走 AEC，蓝牙播放空闲一段时间后退出直通 |
 | AirPlay | UxPlay 经缓冲的 PulseAudio 兼容接口直达硬件扬声器。启用同步时由扬声器控制增益，GStreamer 保持单位增益 |
 
+## 语音反馈与时延
+
+唤醒词和触屏按钮可以打断回复。正常答句形成后，首页先显示首句，再按播放进度更新字幕。长任务保留进度提示和超时保护。遇到音乐指令回包丢失时，Hub 会核对可以确认的播放器状态，避免重复切歌或重复调节音量。
+
+Edge 语音依赖安装了 `edge_tts` 的 Python 虚拟环境。Hub 使用 `edge-tts` 旁的 `python` 运行内嵌脚本，同轮已排队的句子可共用一个进程。整句文件就绪后才播放，合成失败时由本机 Huayan 接手。同采样率的本地音频在下一段就绪时可连续送入播放器。进度与超时音频从配置目录的 `voice-cues` 读取。
+
+`[turn]` 日志汇总一次对话的阶段时间，单位为毫秒。按本次进程内的 `id` 与 `[state] endpoint` 对应。除 `text_after_prompt` 从发起 ACP 提问算起，其余时刻从端点算起，`control` 记录快捷操作自身耗时。零值表示缺测或不足一毫秒。`clause` 是首答分句，`progress` 是提示音频就绪，`render` 是首答交给播放器前的时刻，`player_exit` 记录播放进程返回。真实首音和尾音需在输出端测量。各时刻有重叠，计算阶段耗时用同轮时间差。
+
 ## dim Agent 依赖
 
 `dim` 是对话后端，需要另外安装。 [dimcode 仓库](https://github.com/arcships/dimcode)Hub 在 PATH 中启动 `dimcode acp`，通过标准输入和输出交换 ACP JSON-RPC 消息，使用本机的 `model.json`、语音工作区和会话状态。对话回复、模型调用和 Agent 工具由 dim 处理。Hub 管理本地唤醒、ASR、TTS、界面和硬件。LAN ASR、独立 HTTP 服务、Edge TTS 和投屏接收器各自按设备部署，Hub 的 ACP 接口无需配置 HTTP 地址。

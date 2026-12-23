@@ -15,7 +15,7 @@ import (
 // deploymentLANASRURL is an optional per-device linker setting for legacy installations.
 var deploymentLANASRURL string
 
-func lanTranscript(ctx context.Context, samples []float32) (string, error) {
+func lanTranscript(ctx context.Context, samples []float32, timing *turnTiming) (string, error) {
 	url := strings.TrimSpace(setting("DIM_ASR_URL", deploymentLANASRURL))
 	if url == "" {
 		return "", errors.New("LAN ASR address not configured")
@@ -24,6 +24,7 @@ func lanTranscript(ctx context.Context, samples []float32) (string, error) {
 	defer cancel()
 	dial := websocket.Dialer{HandshakeTimeout: 220 * time.Millisecond}
 	conn, res, err := dial.DialContext(ctx, url, nil)
+	timing.dial = time.Since(timing.start)
 	if err != nil {
 		if res != nil {
 			res.Body.Close()

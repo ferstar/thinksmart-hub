@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"io"
@@ -29,6 +30,7 @@ type musicLine struct {
 }
 
 type musicStatus struct {
+	Deferred                                  bool `json:"deferred_until_voice_idle,omitempty"`
 	Mode                                      string
 	State, Title, Artist, Album, Cover, Error string
 	TrackID                                   string `json:"track_id"`
@@ -54,6 +56,9 @@ type musicRequest struct {
 	Command, Query, TrackID string
 }
 
+// A complete command may have reached the player even if the reply was lost.
+var errMusicUnconfirmed = errors.New("music command outcome unknown")
+
 func musicCommand(ctx context.Context, command musicRequest) (musicStatus, error) {
 	var status musicStatus
 	socket := filepath.Join(filepath.Dir(screenPath()), "mygo-music-voice.sock")
@@ -62,12 +67,26 @@ func musicCommand(ctx context.Context, command musicRequest) (musicStatus, error
 		return status, err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(1500 * time.Millisecond))
-	if err := json.NewEncoder(conn).Encode(command); err != nil {
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+		deadline = limit
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
 		return status, err
 	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	if err := ctx.Err(); err != nil {
+		return status, err
+	}
+	if err := json.NewEncoder(conn).Encode(command); err != nil {
+		return status, errors.Join(errMusicUnconfirmed, err)
+	}
 	err = json.NewDecoder(io.LimitReader(conn, 2<<20)).Decode(&status)
-	return status, err
+	if err != nil {
+		return status, errors.Join(errMusicUnconfirmed, err)
+	}
+	return status, nil
 }
 
 func coverBitmap(ctx context.Context, location string) *ui.Bitmap {

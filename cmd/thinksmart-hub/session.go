@@ -71,7 +71,7 @@ func (a *ACP) openVoiceSession(ctx context.Context, model modelChoice, effort st
 		cancel()
 		if err == nil {
 			a.sessionID = id
-			log.Printf("[dim] ACP session resumed: %s", id)
+			log.Print("[dim] ACP session resumed")
 			return nil
 		}
 		if ctx.Err() != nil {
@@ -94,6 +94,6 @@ func (a *ACP) openVoiceSession(ctx context.Context, model modelChoice, effort st
 		return fmt.Errorf("save voice session: %w", err)
 	}
 	a.sessionID = id
-	log.Printf("[dim] ACP session created: %s", id)
+	log.Print("[dim] ACP session created")
 	return nil
 }
