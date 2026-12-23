@@ -86,6 +86,8 @@ systemctl --user status thinksmart-hub.service dim-voice-aec.service
 
 需要开启投屏时，可使用面板的「投屏」按钮或运行 `systemctl --user enable --now dim-cast.target`。
 
+支持 Freedreno FD506 的设备可同时启用 Weston 和 GTK 的 GL 渲染，降低触摸和滑条延迟。安装、验证及回退步骤见 [MyGo 运行说明](docs/mygo-runtime.md)。
+
 ## 配置参考
 
 | 配置 | 说明 |

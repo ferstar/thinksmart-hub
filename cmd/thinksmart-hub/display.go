@@ -259,7 +259,7 @@ func (p *voicePanel) view(s panelState, w, h float32) {
 			})
 		})
 		micBanner(s.microphone)
-		rightWidth := (w - 2*pad) * .52
+		rightWidth := float32(math.Round(float64((w - 2*pad) * .52)))
 		if music.active() {
 			rightWidth = (w - 2*pad) * .49
 		}

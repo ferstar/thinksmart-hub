@@ -27,16 +27,17 @@ type photoFile struct {
 }
 
 type albumSlide struct {
-	bitmap       *ui.Bitmap
-	index, total int
-	paused       bool
+	bitmap, preview *ui.Bitmap
+	index, total    int
+	paused          bool
 }
 
 type photoAlbum struct {
 	sync.Mutex
-	slide      albumSlide
-	actions    chan string
-	fullscreen *ui.Bitmap
+	slide       albumSlide
+	actions     chan string
+	fullscreen  *ui.Bitmap
+	previewSize image.Point
 }
 
 func photoFiles(directory string) []photoFile {
@@ -56,7 +57,7 @@ func photoFiles(directory string) []photoFile {
 	return photos
 }
 
-func photoBitmap(path string) *ui.Bitmap {
+func decodePhoto(path string) image.Image {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil
@@ -79,7 +80,37 @@ func photoBitmap(path string) *ui.Bitmap {
 		draw.ApproxBiLinear.Scale(resized, resized.Bounds(), source, source.Bounds(), draw.Src, nil)
 		source = resized
 	}
+	return source
+}
+
+func photoBitmap(path string) *ui.Bitmap {
+	source := decodePhoto(path)
+	if source == nil {
+		return nil
+	}
 	return ui.NewBitmap(source)
+}
+
+// Center-crop once on the album worker so MyGo can copy whole pixels when
+// repainting the home screen. Keep only the current slide's preview.
+func photoPreview(source image.Image, size image.Point) *ui.Bitmap {
+	w, h := size.X, size.Y
+	if source == nil || w < 1 || h < 1 || w > 2_000_000/h {
+		return nil
+	}
+	crop := source.Bounds()
+	if crop.Dx()*h > crop.Dy()*w {
+		cropWidth := max(1, crop.Dy()*w/h)
+		crop.Min.X += (crop.Dx() - cropWidth) / 2
+		crop.Max.X = crop.Min.X + cropWidth
+	} else {
+		cropHeight := max(1, crop.Dx()*h/w)
+		crop.Min.Y += (crop.Dy() - cropHeight) / 2
+		crop.Max.Y = crop.Min.Y + cropHeight
+	}
+	preview := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.ApproxBiLinear.Scale(preview, preview.Bounds(), source, crop, draw.Src, nil)
+	return ui.NewBitmap(preview)
 }
 
 func (a *photoAlbum) run(ctx context.Context, panel *voicePanel) {
@@ -91,7 +122,9 @@ func (a *photoAlbum) run(ctx context.Context, panel *voicePanel) {
 	var current photoFile
 	var slide albumSlide
 	rejected := make(map[string]photoFile)
-	cache := make(map[photoFile]*ui.Bitmap)
+	cache := make(map[photoFile]image.Image)
+	var source image.Image
+	var previewSize image.Point
 	var order []photoFile
 	var changedAt time.Time
 	ticker := time.NewTicker(3 * time.Second)
@@ -100,6 +133,7 @@ func (a *photoAlbum) run(ctx context.Context, panel *voicePanel) {
 	for {
 		a.Lock()
 		viewingPhoto := a.fullscreen != nil
+		size := a.previewSize
 		a.Unlock()
 		if viewingPhoto {
 			changedAt = time.Now()
@@ -137,9 +171,10 @@ func (a *photoAlbum) run(ctx context.Context, panel *voicePanel) {
 			slide.paused = !slide.paused
 			changedAt = time.Now()
 		}
+		previous := slide.bitmap
 		if len(photos) == 0 {
 			current = photoFile{}
-			slide.bitmap, slide.index, slide.total = nil, 0, 0
+			source, slide.bitmap, slide.index, slide.total = nil, nil, 0, 0
 		} else {
 			if len(photos) > 1 && (action == "next" || (!slide.paused && time.Since(changedAt) >= slideInterval && slide.bitmap != nil)) {
 				index = (index + 1) % len(photos)
@@ -150,11 +185,11 @@ func (a *photoAlbum) run(ctx context.Context, panel *voicePanel) {
 					break
 				}
 				current = photos[index]
-				slide.bitmap = cache[current]
-				if slide.bitmap == nil {
-					slide.bitmap = photoBitmap(filepath.Join(directory, current.name))
-					if slide.bitmap != nil {
-						cache[current] = slide.bitmap
+				source = cache[current]
+				if source == nil {
+					source = decodePhoto(filepath.Join(directory, current.name))
+					if source != nil {
+						cache[current] = source
 						order = append(order, current)
 						if len(order) > 3 {
 							delete(cache, order[0])
@@ -163,13 +198,19 @@ func (a *photoAlbum) run(ctx context.Context, panel *voicePanel) {
 					}
 				}
 				changedAt = time.Now()
-				if slide.bitmap != nil {
+				if source != nil {
+					slide.bitmap = ui.NewBitmap(source)
 					break
 				}
+				slide.bitmap = nil
 				rejected[current.name] = current
 				index = (index + 1) % len(photos)
 			}
 			slide.index, slide.total = index+1, len(photos)
+		}
+		if previous != slide.bitmap || size != previewSize {
+			slide.preview = photoPreview(source, size)
+			previewSize = size
 		}
 		a.Lock()
 		changed := a.slide != slide
@@ -203,9 +244,27 @@ func (a *photoAlbum) showPhoto(bitmap *ui.Bitmap, invalidate func()) {
 }
 
 func (a *photoAlbum) view(slide albumSlide, width, height float32, invalidate func()) {
-	ui.Column().Style(s.Width(width), s.Height(height), s.Radius(32), s.Background(surface)).Children(func() {
-		ui.Image(slide.bitmap).
-			Fit(ui.Cover).Key("album-photo").Style(s.Width(width), s.Height(height), s.Radius(32)).Label("全屏查看照片").OnClick(func() { a.showPhoto(slide.bitmap, invalidate) })
+	ui.Column().Style(s.Width(width), s.Height(height), s.Radius(32), s.Overflow(s.Clip), s.Background(surface)).Children(func() {
+		photo := ui.ButtonBase().Key("album-photo").Style(s.Width(width), s.Height(height)).Label("全屏查看照片")
+		photo.OnClick(func() { a.showPhoto(slide.bitmap, invalidate) })
+		photo.Draw(func(p *ui.Painter, rect ui.Rect) {
+			size := image.Pt(int(rect.W*p.Scale()+.5), int(rect.H*p.Scale()+.5))
+			if slide.preview != nil {
+				w, h := slide.preview.Size()
+				if size == image.Pt(w, h) {
+					p.Image(slide.preview, rect, ui.FillBox)
+					return
+				}
+			}
+			a.Lock()
+			changed := a.previewSize != size
+			a.previewSize = size
+			a.Unlock()
+			if changed {
+				a.send("refresh")
+			}
+			p.Image(slide.bitmap, rect, ui.Cover)
+		})
 		ui.Row().Style(s.Position(s.Absolute), s.Right(16), s.Bottom(16), s.Height(44), s.Padding(0, 8, 0, 8), s.Gap(2), s.Radius(22), s.Background(s.RGBA(12, 14, 20, .82)), s.Align(s.Center)).Children(func() {
 			if slide.total > 1 {
 				title, icon := "暂停轮播", "pause"
