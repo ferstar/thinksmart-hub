@@ -63,6 +63,14 @@ sha256sum out/thinksmart-hub
 
 带语音样本和 PipeWire 路由的集成用例分别读取 `DIM_WAKE_FIXTURE` 和 `DIM_BT_ROUTE_FIXTURE`，缺少对应夹具时会跳过。
 
+### 可选的本地全双工
+
+1. 下载 [sherpa-onnx 小型中文 Zipformer CTC 模型](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01.tar.bz2)。在 `~/.config/dim/env` 中将 `DIM_DUPLEX_DIR` 设为含 `model.int8.onnx`、`tokens.txt` 的解压目录的绝对路径。首次配置或更换模型后，重启 `thinksmart-hub.service` 加载模型。流式识别使用两个 CPU 线程。以全双工模式启动时，SenseVoice 延迟到首次使用时加载。
+2. 使用配对的 WebRTC AEC 输入 `dim_aec_mic` 和输出 `dim_aec_sink`。在「设置 → 语音 → 语音识别」选择「本地全双工」。选回「局域网优先」或「仅本地」可恢复原有模式。已有配置默认沿用原模式。全双工模型缺失时已保存的全双工设置回退到本地 SenseVoice。
+3. 唤醒或点「说话」后，思考和播报期间可以直接说下一句。Hub 只在会话中用 AEC 音频做流式识别，保留 384 毫秒前置音频。VAD 检出语音后，结合回声消除前后的音量和近期播报文本确认打断。单说「停」「停止」「等等」会中止回复并进入续聊，更长的指令按完整内容执行。单字、声音很轻或与播报高度重合的话可能被忽略，扬声器外的其他人声可能打断。
+
+在开发机上将 `DIM_DUPLEX_FIXTURE` 指向上述模型包（含 `test_wavs`），`DIM_VAD_FIXTURE` 指向 `silero_vad.onnx`，执行 `go test -v ./cmd/thinksmart-hub -run Duplex -count=1`。测试使用公开样本模拟 AEC 后的残余回声和重叠语音，实机仍需核对声学回声和从开口到停声的时间。
+
 ## 部署到 ThinkSmart View
 
 1. 准备 ARM64 Ubuntu、GTK 4.14+、Weston、PipeWire、WirePlumber 和设备麦克风桥接服务。蓝牙音箱需要 BlueZ，局域网投屏需要 Avahi 和对应接收器。设备用户需要访问 I²C、输入设备和背光接口。

@@ -49,7 +49,11 @@ func fastCommand(ctx context.Context, turn *voiceTurn, text string) bool {
 	}
 	turn.localDone.Store(true)
 	log.Printf("[fast] action=%s control_ms=%d", action, time.Since(start).Milliseconds())
-	panel.change(func(state *panelState) { state.reply = "已执行" })
+	panel.change(func(state *panelState) {
+		if ctx.Err() == nil {
+			state.reply = "已执行"
+		}
+	})
 	<-playCue(ctx, "confirm", confirmCue)
 	return true
 }

@@ -112,6 +112,9 @@ func (a *ACP) Close() {
 }
 
 func (a *ACP) call(ctx context.Context, method string, params any, onChunk func(string), progress ...func(string, string)) (map[string]any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	a.mu.Lock()
 	a.reqID++
 	rid := a.reqID
@@ -192,6 +195,12 @@ func (a *ACP) call(ctx context.Context, method string, params any, onChunk func(
 			}
 		}
 		if idFloat, ok := msg["id"].(float64); ok && int(idFloat) == rid {
+			// session/update has no prompt id. Retire a cancelled transport
+			// even when its terminal response reports success. The next
+			// connection resumes the persisted voice session.
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			if errObj, hasErr := msg["error"]; hasErr {
 				return nil, fmt.Errorf("acp error: %v", errObj)
 			}
@@ -252,7 +261,9 @@ func (a *ACP) AskStreaming(ctx context.Context, text string, sentences chan<- st
 		buf.WriteString(chunk)
 		flush(false)
 	}, progress)
-	flush(true)
+	if ctx.Err() == nil {
+		flush(true)
+	}
 	return err
 }
 
@@ -364,7 +375,7 @@ func main() {
 	runVoice(root)
 }
 
-func runVoice(root context.Context) {
+func loadOfflineASR() *sherpa.OfflineRecognizer {
 	asrCfg := sherpa.OfflineRecognizerConfig{
 		FeatConfig: sherpa.FeatureConfig{SampleRate: sampleRate, FeatureDim: 80},
 		ModelConfig: sherpa.OfflineModelConfig{
@@ -383,8 +394,26 @@ func runVoice(root context.Context) {
 		fmt.Fprintln(os.Stderr, "failed to create OfflineRecognizer")
 		os.Exit(1)
 	}
-	defer sherpa.DeleteOfflineRecognizer(recognizer)
+	return recognizer
+}
 
+func runVoice(root context.Context) {
+	// The full duplex path already has a streaming model. Keep SenseVoice
+	// out of memory until a legacy mode actually needs it. Turns serialize
+	// access, including a switch back to offline recognition.
+	var offline *sherpa.OfflineRecognizer
+	recognizer := sync.OnceValue(func() *sherpa.OfflineRecognizer {
+		offline = loadOfflineASR()
+		return offline
+	})
+	defer func() {
+		if offline != nil {
+			sherpa.DeleteOfflineRecognizer(offline)
+		}
+	}()
+	if currentVoiceSettings().ASR != "duplex" {
+		recognizer()
+	}
 	acp, err := NewACP(root)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "ACP init failed: %v\n", err)
@@ -399,6 +428,7 @@ func runVoice(root context.Context) {
 }
 
 type voiceTurn struct {
+	playback    atomic.Pointer[playbackText]
 	localDone   atomic.Bool
 	spoken      atomic.Bool
 	timedOut    atomic.Bool
@@ -408,32 +438,39 @@ type voiceTurn struct {
 	playing     atomic.Bool
 }
 
-func runTurn(ctx context.Context, turn *voiceTurn, recognizer *sherpa.OfflineRecognizer, client **ACP, samples []float32, tts *sherpa.OfflineTts) {
+func runTurn(ctx context.Context, turn *voiceTurn, offline func() *sherpa.OfflineRecognizer, client **ACP, input voiceInput, tts *sherpa.OfflineTts) {
 	defer close(turn.done)
 	defer turn.cancel()
 	start := time.Now()
 	settings := currentVoiceSettings()
-	var text string
+	text, path := input.text, input.asr
 	var err error
-	if settings.ASR == "lan" {
-		text, err = lanTranscript(ctx, samples)
+	if path == "lan" {
+		text, err = lanTranscript(ctx, input.samples)
 	}
 	if ctx.Err() != nil {
 		return
 	}
-	path := "lan"
-	if settings.ASR == "local" || err != nil {
+	if path == "local" || err != nil {
 		if err != nil {
 			log.Printf("[asr] LAN fallback after %dms: %v", time.Since(start).Milliseconds(), err)
 		}
 		path = "local"
+		recognizer := offline()
+		if ctx.Err() != nil {
+			return
+		}
 		stream := sherpa.NewOfflineStream(recognizer)
-		stream.AcceptWaveform(sampleRate, samples)
+		stream.AcceptWaveform(sampleRate, input.samples)
 		recognizer.Decode(stream)
 		text = strings.TrimSpace(stream.GetResult().Text)
 		sherpa.DeleteOfflineStream(stream)
 	}
-	log.Printf("[asr] path=%s decode=%s text=%s", path, time.Since(start).Round(time.Millisecond), text)
+	if path == "duplex" {
+		log.Printf("[asr] path=duplex chars=%d", len([]rune(text)))
+	} else {
+		log.Printf("[asr] path=%s decode=%s text=%s", path, time.Since(start).Round(time.Millisecond), text)
+	}
 	if ctx.Err() != nil || len([]rune(strings.Trim(cleanForTTS(text), "。，！？、. ,!?\t\n"))) < 2 {
 		return
 	}
@@ -510,7 +547,7 @@ func capture(ctx context.Context, target string, frames chan<- []byte) {
 	}
 }
 
-func listen(root context.Context, recognizer *sherpa.OfflineRecognizer, acp *ACP, tts *sherpa.OfflineTts) {
+func listen(root context.Context, recognizer func() *sherpa.OfflineRecognizer, acp *ACP, tts *sherpa.OfflineTts) {
 	defer func() {
 		if acp != nil {
 			acp.Close()
@@ -519,8 +556,8 @@ func listen(root context.Context, recognizer *sherpa.OfflineRecognizer, acp *ACP
 	conversation(root, recognizer, &acp, tts)
 }
 
-func newVoiceVAD(silence int) *sherpa.VoiceActivityDetector {
-	cfg := sherpa.VadModelConfig{SampleRate: sampleRate, NumThreads: 1, Provider: "cpu", SileroVad: sherpa.SileroVadModelConfig{Model: vadModel, Threshold: 0.52, MinSpeechDuration: 0.16, MinSilenceDuration: float32(silence) / 1000, MaxSpeechDuration: 12, WindowSize: chunkFloats}}
+func newVoiceVAD(model string, silence int) *sherpa.VoiceActivityDetector {
+	cfg := sherpa.VadModelConfig{SampleRate: sampleRate, NumThreads: 1, Provider: "cpu", SileroVad: sherpa.SileroVadModelConfig{Model: model, Threshold: 0.52, MinSpeechDuration: 0.16, MinSilenceDuration: float32(silence) / 1000, MaxSpeechDuration: 12, WindowSize: chunkFloats}}
 	vad := sherpa.NewVoiceActivityDetector(&cfg, 20)
 	if vad == nil {
 		log.Fatal("[vad] could not load Silero model")
